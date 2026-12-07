@@ -61,7 +61,8 @@ SHORT_WAIT = 120
 
 # While music plays on the dashboard's own player, that player says what it
 # plays (see web/src/engine.ts), every 10 s and at each change, and Spotify
-# is not asked. A report older than this means the player has gone quiet.
+# is not asked. Paused there, Spotify is asked as for any other device. A
+# report older than this means the player has gone quiet.
 LOCAL_FRESH = 25
 
 # Seconds between checks that Spotify still lists the dashboard's own player
@@ -438,16 +439,23 @@ class Spotify:
 
     def _local_state(self) -> dict | None:
         """The state as the dashboard's own player last told it, without a
-        request to Spotify; None when it plays nothing or has gone quiet."""
+        request to Spotify; None when it plays nothing, has gone quiet, or is
+        paused. A paused player is not trusted: it keeps saying it holds its
+        last song long after the music has moved on. On 2026-12-07 it still
+        said "paused" two and a half days after its last sound, while
+        Spotify played on the PC, and the dashboard never showed the PC's
+        music. Playing it can be trusted, as only one device plays at a time."""
         report = self._local_playback
         if not report or time.time() - report["received"] > LOCAL_FRESH:
             return None
         playback = report["playback"]
+        if not playback.get("playing"):
+            return None
         track = playback["track"]
         extras = self._track_extras(track.get("uri"), ask_queue=False)
         return {
             "active": True,
-            "playing": bool(playback.get("playing")),
+            "playing": True,
             **self._describe(track),
             "device": playback.get("device_name") or "Dashboard",
             "device_id": report["device_id"],

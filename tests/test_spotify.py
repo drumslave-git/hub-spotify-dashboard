@@ -568,6 +568,37 @@ class SpotifyTests(unittest.TestCase):
         self.assertEqual(self.asked_player(), 1)
         self.assertEqual((state["device"], state["source"]), ("Phone", "Spotify"))
 
+    def test_a_paused_dashboard_player_does_not_hide_music_elsewhere(self):
+        """The player keeps saying it is paused on its last song after the
+        music has moved on: on 2026-12-07 the PC played for minutes and the
+        dashboard still showed the old song paused."""
+        self.dashboard_plays(playing=False)
+        self.now_playing()
+        state = self.sp.state()
+        self.assertEqual((state["device"], state["playing"], state["title"]), ("Phone", True, "song"))
+        self.assertEqual((state["on_dashboard"], state["source"]), (False, "Spotify"))
+        self.assertEqual(self.asked_player(), 1)
+
+    def test_pausing_on_the_dashboard_asks_spotify_once_then_now_and_then(self):
+        self.dashboard_plays()
+        self.sp.state()
+        self.dashboard_plays(playing=False)
+        self.api.player = {"is_playing": False, "progress_ms": 61000, "item": {"name": "Here", "uri": "spotify:track:here"},
+                           "device": {"id": "dash", "name": "Dashboard"}}
+        state = self.sp.state()
+        self.assertEqual((state["playing"], state["on_dashboard"], state["source"]), (False, True, "Spotify"))
+        self.sp.state()
+        self.assertEqual(self.asked_player(), 1)   # kept, like any paused music
+        self.sp._state_at = time.time() - mod.PAUSED_FOR - 1
+        self.sp.state()
+        self.assertEqual(self.asked_player(), 2)
+
+    def test_a_paused_player_spotify_dropped_is_still_reconnected(self):
+        self.dashboard_plays(playing=False)
+        asked = self.reconnects_as("fresh")
+        self.sp.keep_local_listed()
+        self.assertEqual((len(asked), self.sp._local_id), (1, "fresh"))
+
     def test_a_dashboard_player_gone_quiet_is_not_trusted(self):
         self.dashboard_plays()
         self.sp._local_playback["received"] -= mod.LOCAL_FRESH + 1

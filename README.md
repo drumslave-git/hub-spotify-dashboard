@@ -196,6 +196,8 @@ Only one instance may point at a Hub; two would keep re-casting over each other.
   just after a song should end). While the music plays on the dashboard
   itself, its own player says what plays and Spotify is not asked at all:
   `player.source` shows `dashboard player` then, `Spotify` otherwise.
+  Paused there, Spotify is asked as usual, since the player goes on calling
+  its last song paused after the music has moved to another device.
   Under `local` it shows the built-in player (`ready` when Chrome is signed
   in to Spotify, and how many pages are listening to its sound). That player
   can lose its connection to Spotify without noticing, and Spotify then drops
