@@ -208,6 +208,12 @@ Only one instance may point at a Hub; two would keep re-casting over each other.
   told to play there; the player then signs in afresh too, and the music
   starts on it a few seconds after the press. Under
   `beat.audio` it shows what the Hub's page is doing with that sound.
+  The server sends a blip of silence every 10 s while nothing plays, so a
+  sound stream that brings nothing for 30 s is dead: the page drops it and
+  opens a new one. `beat.audio.stalls` counts those, and each shows up under
+  `events` as `audio:stalled`. It happens when the service restarts behind a
+  proxy that keeps the page's end of the stream open; until the page listens
+  again, Play stays greyed out with "Connecting the sound…".
   `beat.sent` counts the page's heartbeats that got through or failed (with
   the last error), `beat.timers` any long pause in the page's timers (the
   page was frozen) and `beat.mem` its memory use; a failed heartbeat also

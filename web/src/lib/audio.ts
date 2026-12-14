@@ -5,13 +5,15 @@ import { heartbeat, pageStatus } from './heartbeat';
 import { demo, isCast, loadedAt, params } from './environment';
 
 const RATE = 44100, LEAD = 0.25, MAX_AHEAD = 1.5, MIN_BYTES = RATE * 4 / 20;
+/** Nothing at all from the sound stream for this long, and it is taken as dead. */
+const STALL_MS = 30000;
 
 /** How the sound fares; goes out with the heartbeat. */
 export const audio = {
   mode: 'off' as 'off' | 'webaudio' | 'element',
   state: 'off' as string,
   connected: false, kb: 0, played: 0,
-  underruns: 0, drops: 0, reconnects: 0, level: 0, rate: 0,
+  underruns: 0, drops: 0, reconnects: 0, stalls: 0, level: 0, rate: 0,
 };
 (window as unknown as { dashAudio: typeof audio }).dashAudio = audio;   // readable from a debugging console
 
@@ -61,13 +63,30 @@ export function startSound() {
 }
 
 function readStream() {
+  const stop = new AbortController();
+  let heard = performance.now(), over = false;
+  // The stream can die without ever closing: when the server restarts behind
+  // the reverse proxy, the proxy keeps the page's end open and nothing more
+  // arrives, so the server sees no listener and the player stays unusable.
+  // The server sends at least a blip of silence every 10 s, so a longer
+  // quiet means the stream is gone.
+  const watch = window.setInterval(() => {
+    if (performance.now() - heard < STALL_MS) return;
+    audio.stalls++;
+    heartbeat('audio:stalled');
+    again();
+  }, 5000);
   function again() {
+    if (over) return;   // the watchdog and the failing read both get here
+    over = true;
+    clearInterval(watch);
+    stop.abort();       // lets go of the connection, and the file the browser holds for it
     audio.connected = false;
     audio.reconnects++;
     stash = new Uint8Array(0);
     setTimeout(readStream, 2000);
   }
-  fetch('/api/audio', { cache: 'no-store' }).then((r) => {
+  fetch('/api/audio', { cache: 'no-store', signal: stop.signal }).then((r) => {
     // An unread reply would hold a file open in the browser.
     if (!r.ok || !r.body) { r.body?.cancel().catch(() => {}); again(); return; }
     audio.connected = true;
@@ -76,6 +95,7 @@ function readStream() {
     const next = () => {
       reader.read().then((res) => {
         if (res.done) { again(); return; }
+        heard = performance.now();
         takeBytes(res.value);
         next();
       }, again);
