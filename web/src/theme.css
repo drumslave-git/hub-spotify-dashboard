@@ -1,0 +1,13 @@
+/* Colours and type shared by the dashboard and its settings page. */
+@theme {
+  --font-sans: "DM Sans", "Google Sans", Roboto, "Segoe UI", system-ui, sans-serif;
+
+  --color-bg: #0b0d10;
+  --color-panel: #121418;
+  --color-raised: #1e2229;
+  --color-line: #262b33;
+  --color-fg: #f3f0ea;
+  --color-muted: #8b9199;
+  --color-warm: #f0b25a;
+  --color-cool: #7db4e8;
+}

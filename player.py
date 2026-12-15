@@ -139,7 +139,9 @@ class LocalPlayer(threading.Thread):
 
     def __init__(self, name: str, port: int, note=None) -> None:
         super().__init__(name="player")
-        self.page = f"http://127.0.0.1:{port}/engine.html?name={urllib.parse.quote(name)}"
+        self._port = port
+        self.name = name
+        self._restart_asked = False
         self.hub = AudioHub()
         self.chrome = os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
         self._note = note or (lambda _text: None)
@@ -157,8 +159,28 @@ class LocalPlayer(threading.Thread):
         self._came_back = threading.Event()
 
     @property
+    def page(self) -> str:
+        """The player page's address; the name it gives Spotify rides in it."""
+        return f"http://127.0.0.1:{self._port}/engine.html?name={urllib.parse.quote(self.name)}"
+
+    @property
     def enabled(self) -> bool:
         return bool(self.chrome and shutil.which("pulseaudio") and shutil.which("parec"))
+
+    def restart(self) -> bool:
+        """Start Chrome and its sound afresh within a couple of seconds; music
+        playing here stops. False where there is no player to restart."""
+        if not self.enabled:
+            return False
+        self._restart_asked = True
+        return True
+
+    def rename(self, name: str) -> None:
+        """Show up in Spotify under another name. Spotify's player takes its
+        name when it starts, so this restarts it."""
+        if name != self.name:
+            self.name = name
+            self.restart()
 
     @property
     def ready(self) -> bool:
@@ -318,8 +340,11 @@ class LocalPlayer(threading.Thread):
                 self.last_report = 0.0
                 self._spared = False
 
+                self._restart_asked = False   # whatever was asked before, this start answers it
                 while all(p.poll() is None for p in procs):
                     time.sleep(2)
+                    if self._restart_asked:
+                        raise OSError("asked to")
                     reason = self.stale(started, time.time())
                     if reason:
                         raise OSError(reason)
@@ -333,5 +358,8 @@ class LocalPlayer(threading.Thread):
                     p.wait()
             self.state, self.message, self.device_id = "starting", "", None
             self.restarts += 1
+            if self._restart_asked:
+                time.sleep(2)   # asked for, not a failure: no need to hold back
+                continue
             wait = 5 if time.time() - started > 120 else min(wait * 2, 120)
             time.sleep(wait)

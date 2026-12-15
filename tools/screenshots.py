@@ -4,8 +4,9 @@ Run:  python tools/screenshots.py
 
 Builds the page (npm in web/), serves it from this process on a spare port, with made-up weather for a
 neutral place and no Spotify sign-in, and has headless Chrome (or Edge)
-capture it at the Hub's 1024x600 in the page's demo states (?demo=, ?at=).
-The weather is fixed per shot, so only real changes to the page change the
+capture it at the Hub's 1024x600 in the page's demo states (?demo=, ?at=),
+and the settings page as a browser on a PC shows it. The weather and the
+status are fixed per shot, so only real changes to the pages change the
 pictures (apart from the date).
 """
 from __future__ import annotations
@@ -40,6 +41,22 @@ SHOTS = {
                 [0] * 12),
     "night": ("demo=night&at=23:40", dict(code=0, temp=4, feels=2, wind=1),
               [0] * 12),
+}
+# The settings page is no state of the dashboard: its own address, and a
+# window like a browser's.
+SETTINGS_SHOT, SETTINGS_WINDOW = "settings", (860, 1239)
+# What it says of the Hub, as on an ordinary evening.
+SETTINGS_STATUS = {
+    "hub": {"state": "showing", "app": "Nest Hub dashboard", "casts": 1, "beat_age": 6, "page_up": 11520,
+            "visible": "visible"},
+    "sound": {"mode": "webaudio", "state": "running", "connected": True, "underruns": 0, "drops": 0, "stalls": 0,
+              "ahead": 240, "output": None},
+    "player": {"state": "ready", "listeners": 1, "restarts": 0},
+    "spotify": {"configured": True, "connected": True, "needs_login": False, "error": None, "active": False,
+                "playing": False},
+    "fixed": {"hub_host": "192.168.1.50", "public_url": "https://hub.example.com/", "cast_app_id": ""},
+    "store_error": "",
+    "events": [],
 }
 
 
@@ -115,6 +132,9 @@ def main() -> None:
         os.environ.update(
             HUB_HOST="127.0.0.1", PORT=str(PORT), PUBLIC_URL=f"http://127.0.0.1:{PORT}/",
             TZ=TZ, HOUR12="false", NIGHT_FROM="off", WEATHER_NAME="London",
+            # Shown on the settings page: never the real ones from config.json.
+            WEATHER_LAT="51.5074", WEATHER_LON="-0.1278", SPOTIFY_PLAYER_NAME="Dashboard",
+            VOICE_TAKEOVER="true",
             SPOTIFY_CLIENT_ID="screenshots", CAST_APP_ID="", DATA_DIR=data,
         )
         sys.path.insert(0, str(ROOT))
@@ -126,18 +146,24 @@ def main() -> None:
         httpd = server.Server(("127.0.0.1", PORT), server.Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
-            for name, (query, now, chances) in SHOTS.items():
-                shown["w"] = weather_at(query.split("at=")[1], now, chances)
+            def take(name: str, address: str, window: tuple[int, int]) -> None:
                 path = OUT / f"{name}.png"
                 subprocess.run(
                     [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
                      "--no-first-run", f"--user-data-dir={profile}",
-                     "--window-size=1024,600", "--force-device-scale-factor=1",
+                     f"--window-size={window[0]},{window[1]}", "--force-device-scale-factor=1",
                      "--virtual-time-budget=6000", f"--screenshot={path}",
-                     f"http://127.0.0.1:{PORT}/?{query}&cast=0"],
+                     f"http://127.0.0.1:{PORT}/{address}"],
                     check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
                 )
                 print(f"{path.relative_to(ROOT)}  ({path.stat().st_size // 1024} KB)")
+
+            for name, (query, now, chances) in SHOTS.items():
+                shown["w"] = weather_at(query.split("at=")[1], now, chances)
+                take(name, f"?{query}&cast=0", (1024, 600))
+            server.status = lambda: {"version": server.VERSION, **SETTINGS_STATUS}
+            server.change_settings({"night_on": True})   # off for the others, to show its hours here
+            take(SETTINGS_SHOT, "settings", SETTINGS_WINDOW)
         finally:
             httpd.shutdown()
 

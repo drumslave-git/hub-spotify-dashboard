@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -114,6 +115,23 @@ class LocalPlayerTests(unittest.TestCase):
     def test_player_page_address_carries_the_name(self):
         local, _ = self.make()
         self.assertEqual(local.page, "http://127.0.0.1:9000/engine.html?name=Kitchen%20%26%20Co")
+
+    def test_a_new_name_restarts_the_player_under_it(self):
+        local, _ = self.make()
+        with mock.patch.object(mod.LocalPlayer, "enabled", new=True):
+            local.rename("Kitchen & Co")   # the name it has: nothing to do
+            self.assertFalse(local._restart_asked)
+            local.rename("Hub")
+        self.assertEqual(local.page, "http://127.0.0.1:9000/engine.html?name=Hub")
+        self.assertTrue(local._restart_asked)
+
+    def test_no_restart_where_there_is_no_player(self):
+        local, _ = self.make()
+        with mock.patch.object(mod.LocalPlayer, "enabled", new=False):
+            self.assertFalse(local.restart())
+            self.assertFalse(local._restart_asked)
+        with mock.patch.object(mod.LocalPlayer, "enabled", new=True):
+            self.assertTrue(local.restart())
 
     def test_ready_once_the_page_reports_a_device(self):
         local, notes = self.make()

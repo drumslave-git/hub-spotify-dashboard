@@ -69,7 +69,7 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python -m compileall -q server.py spotify.py player.py moon.py tuning.py docker-entrypoint.py tests tools
+      - run: python -m compileall -q server.py spotify.py player.py moon.py settings.py tuning.py docker-entrypoint.py tests tools
       - run: python -m unittest discover -s tests -v
       - uses: actions/setup-node@v4
         with:

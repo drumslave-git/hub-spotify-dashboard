@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
-import type { Devices, Library, NightHours, ServerState, Settings, Weather } from './types';
+import type { Devices, Library, Look, NightHours, ServerState, Settings, Weather } from './types';
 import { Time, DateLine } from './components/Clock';
 import { Bar, PlayerPanel } from './components/Player';
 import { Sheet, type SheetRow, type SheetState } from './components/Sheet';
@@ -15,9 +15,9 @@ import { demo } from './lib/environment';
 import { useMusic } from './lib/music';
 import { usePlayer, type Action } from './lib/player';
 import { moonName, moonPassNow, moonPath, moonPhase, skyLook, sunToday } from './lib/sky';
-import { clockFace, fmtMin, localNow, wallTime } from './lib/time';
+import { clockFace, fmtMin, knownZone, localNow, wallTime } from './lib/time';
+import { onSettingsChange } from './lib/settingsRevision';
 import { useTint } from './lib/tint';
-import { switchedOff } from './lib/tuning';
 import { tryOut } from './lib/weather';
 
 /** The clock: ticks every second, and notices when the page was frozen. */
@@ -40,12 +40,14 @@ function useNow(): number {
   return now;
 }
 
-interface Server { settings: Settings; night: NightHours | null; weather: Weather | null; lastOk: number }
+interface Server { settings: Settings; night: NightHours | null; look: Look; weather: Weather | null; lastOk: number }
+const ALL_MOVING: Look = { visualizer: true, motion: true };
 
-/** Settings, weather and the server's clock, refreshed every minute. When the
- *  page itself has changed on the server, it reloads. */
+/** Settings, weather and the server's clock, refreshed every minute, and at
+ *  once when a setting is changed on the settings page. When the page itself
+ *  has changed on the server, it reloads. */
 function useServer(): Server {
-  const [server, setServer] = useState<Server>({ settings: { hour12: false, offset: 0 }, night: null, weather: null, lastOk: 0 });
+  const [server, setServer] = useState<Server>({ settings: { hour12: false, offset: 0 }, night: null, look: ALL_MOVING, weather: null, lastOk: 0 });
   useEffect(() => {
     let version: string | null = null;
     const refresh = () => {
@@ -58,13 +60,15 @@ function useServer(): Server {
           if (Math.abs(offset) < 2000) offset = 0;   // device clock is fine, don't jitter
           if (version && s.version !== version) { location.reload(); return; }
           version = s.version;
-          setServer({ settings: { tz: s.timezone, hour12: !!s.hour12, offset }, night: s.night ?? null, weather: s.weather, lastOk: Date.now() });
+          setServer({ settings: { tz: knownZone(s.timezone), hour12: !!s.hour12, offset }, night: s.night ?? null,
+                      look: s.look ?? ALL_MOVING, weather: s.weather, lastOk: Date.now() });
         })
         .catch(() => { /* keep showing the last data */ });
     };
     refresh();
     const timer = setInterval(refresh, 60 * 1000);
-    return () => clearInterval(timer);
+    const off = onSettingsChange(refresh);
+    return () => { clearInterval(timer); off(); };
   }, []);
   return server;
 }
@@ -90,7 +94,7 @@ const skyColon = 'text-white/40';
 
 export default function App() {
   const nowDevice = useNow();
-  const { settings, night, weather: rawWeather, lastOk } = useServer();
+  const { settings, night, look, weather: rawWeather, lastOk } = useServer();
   const scale = useStageScale();
   const offsetRef = useRef(0);
   offsetRef.current = settings.offset;
@@ -128,8 +132,8 @@ export default function App() {
 
   // The receiver and the heartbeat start once the page is on screen.
   useEffect(() => { startCastReceiver(); startHeartbeat(); }, []);
-  // Everything that moves by itself can be stilled, to see what it costs the Hub.
-  useEffect(() => { document.documentElement.classList.toggle('still', switchedOff('motion')); }, []);
+  // The sky and the weather icon can be stilled on the settings page.
+  useEffect(() => { document.documentElement.classList.toggle('still', !look.motion); }, [look.motion]);
 
   useEffect(() => {
     const onTouch = () => {
@@ -147,7 +151,7 @@ export default function App() {
   const art = ready ? shown?.art ?? null : null;
   const tint = useTint(art);
   const canvas = useRef<HTMLCanvasElement>(null), glow = useRef<HTMLDivElement>(null), artRef = useRef<HTMLDivElement>(null);
-  const music = !!(player?.active && player.playing && nowPlayingShown && !nightOn && !switchedOff('visualizer') &&
+  const music = !!(player?.active && player.playing && nowPlayingShown && !nightOn && look.visualizer &&
                    (demo || (analyser && player.on_dashboard && soundRunning())));
   useMusic(music, tint.hi, canvas, glow, artRef);
 
@@ -156,7 +160,7 @@ export default function App() {
   playerRef.current = player;
   const closeSheet = useCallback(() => setSheet(null), []);
   const openSheet = useCallback((kind: 'library' | 'devices') => {
-    setSheet({ kind, rows: [], page: 0, empty: 'Loading…' });
+    setSheet({ kind, rows: [], page: 0, empty: 'Loadingâ€¦' });
     const load: Promise<Library | Devices> = demo
       ? Promise.resolve(kind === 'devices' ? DEMO_DEVICES : DEMO_LIBRARY)
       : fetch(kind === 'devices' ? '/api/devices' : '/api/library', { cache: 'no-store' }).then((r) => r.json());
@@ -173,7 +177,7 @@ export default function App() {
         rows = [
           ...(lib.recent ?? []).map((e): SheetRow => {
             seen.add(e.uri);
-            return { value: e.uri, name: e.name, art: e.art, icon: 'note', sub: `${e.kind} · played recently` };
+            return { value: e.uri, name: e.name, art: e.art, icon: 'note', sub: `${e.kind} Â· played recently` };
           }),
           ...(lib.playlists ?? []).filter((e) => !seen.has(e.uri))
             .map((e): SheetRow => ({ value: e.uri, name: e.name, art: e.art, icon: 'note', sub: e.kind })),
@@ -273,7 +277,7 @@ export default function App() {
             </svg>
             <span>
               {moonName(phase)}
-              {sunrise != null && <> · sunrise <b className="font-normal text-[#4a4d52]">{fmtMin(sunrise, settings.hour12)}</b></>}
+              {sunrise != null && <> Â· sunrise <b className="font-normal text-[#4a4d52]">{fmtMin(sunrise, settings.hour12)}</b></>}
             </span>
           </div>
         </div>

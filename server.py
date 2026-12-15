@@ -29,6 +29,7 @@ from pychromecast.controllers.dashcast import DashCastController
 
 import moon
 from player import SILENCE, LocalPlayer, wav_header
+from settings import Settings, places_found
 from spotify import LISTED_CHECK, Spotify
 from tuning import Tuning
 
@@ -117,6 +118,47 @@ def load_config() -> dict:
 
 CONFIG = load_config()
 
+
+def starting_settings(cfg: dict) -> dict:
+    """What the settings page's settings start as: the values from .env."""
+    night = cfg["night"]
+    return {
+        "hour12": bool(cfg.get("hour12", False)),
+        "timezone": cfg["timezone"],
+        "night_on": bool(night["from"]) and night["from"] != night["to"],
+        "night_from": night["from"] or "23:00",
+        "night_to": night["to"] or "07:00",
+        "weather_name": cfg["weather"]["name"] or "Home",
+        "weather_latitude": cfg["weather"]["latitude"],
+        "weather_longitude": cfg["weather"]["longitude"],
+        "visualizer": True,
+        "motion": True,
+        "player_name": cfg["spotify"]["player_name"],
+        "voice_takeover": cfg["voice_takeover"],
+    }
+
+
+def settings_into(cfg: dict, values: dict) -> None:
+    """Put the settings where the rest of the service reads them."""
+    cfg["hour12"] = values["hour12"]
+    cfg["timezone"] = values["timezone"]
+    on = values["night_on"]
+    cfg["night"] = {"from": values["night_from"] if on else "", "to": values["night_to"] if on else ""}
+    cfg["weather"] = {
+        **cfg["weather"],
+        "name": values["weather_name"],
+        "latitude": values["weather_latitude"],
+        "longitude": values["weather_longitude"],
+    }
+    cfg["look"] = {"visualizer": values["visualizer"], "motion": values["motion"]}
+    cfg["spotify"]["player_name"] = values["player_name"]
+    cfg["voice_takeover"] = values["voice_takeover"]
+
+
+# Settings changed on the settings page win over .env from here on.
+settings = Settings(starting_settings(CONFIG), Path(CONFIG["data_dir"]) / "settings.json")
+settings_into(CONFIG, settings.values())
+
 APP_BACKDROP = "E8C28D3C"  # the Hub's ambient / idle screen
 APP_DASHCAST = "84912283"
 
@@ -144,6 +186,11 @@ class Weather:
                     log.warning("weather fetch failed: %s", err)
                 self._fetched = time.time()
             return self._data
+
+    def forget(self) -> None:
+        """Fetch afresh at the next request: the place or the timezone changed."""
+        with self._lock:
+            self._fetched = 0.0
 
     def _fetch(self) -> dict:
         w = CONFIG["weather"]
@@ -264,6 +311,7 @@ class Keeper(threading.Thread):
         self.hidden_since: float | None = None   # page reported itself covered
         self.events: list[str] = []
         self.sound_log: list[dict] = []
+        self._cast_asked = False
 
     def note(self, text: str) -> None:
         log.info(text)
@@ -302,6 +350,18 @@ class Keeper(threading.Thread):
                 "load": beat.get("load"),
             })
             del self.sound_log[:-self.SOUND_LOG]
+
+    def cast_again(self) -> tuple[bool, str]:
+        """Asked for on the settings page: put the dashboard on the Hub's
+        screen afresh. Returns whether it will happen, and what to tell."""
+        if self.state == "disabled":
+            return False, "This server is not keeping the dashboard on a Hub."
+        if self.state in ("starting", "error"):
+            return False, "The Hub is not answering right now."
+        if self.state == "other-app":
+            return False, f"The Hub is showing {self.app_name or 'another app'}; the dashboard returns when that ends."
+        self._cast_asked = True
+        return True, "Casting the dashboard again; it is back within half a minute."
 
     def covered_too_long(self, now: float) -> bool:
         """The page has reported itself hidden for HIDDEN_GRACE seconds, and is
@@ -348,7 +408,10 @@ class Keeper(threading.Thread):
                 if status.app_id in (None, APP_BACKDROP):
                     self.state = "idle"
                     idle_since = idle_since or now
-                    if hurry or (
+                    if self._cast_asked:
+                        self._cast_asked = hurry = False
+                        self._cast(cast, dash, "asked for on the settings page")
+                    elif hurry or (
                         now - idle_since >= self.IDLE_SETTLE
                         and now - self.last_cast >= self.MIN_RECAST
                     ):
@@ -359,7 +422,12 @@ class Keeper(threading.Thread):
                     # After a service restart the page is usually still up on the
                     # Hub; give it time to report in before re-casting.
                     since_alive = now - max(self.last_beat, self.last_cast, self.started)
-                    if since_alive > self.BEAT_TIMEOUT:
+                    if self._cast_asked:
+                        # Our page cannot be told to load afresh (see below):
+                        # close it, and the idle branch casts it again.
+                        self.note("closing the page to cast it again (asked for on the settings page)")
+                        cast.quit_app()
+                    elif since_alive > self.BEAT_TIMEOUT:
                         self.state = "stale"
                         # Our page has replaced DashCast's own receiver, so it
                         # can't be told to load a URL; close it and start over.
@@ -439,6 +507,66 @@ local = LocalPlayer(CONFIG["spotify"]["player_name"], CONFIG["port"], note=keepe
 # Settings the page takes from here, for trying things out on the Hub.
 tuning = Tuning(Path(CONFIG["data_dir"]) / "tuning.json")
 spotify.reconnect_player = local.reconnect
+
+
+def change_settings(changes) -> dict[str, str]:
+    """Apply changes from the settings page. Returns what is wrong, by setting."""
+    faults, moved = settings.change(changes)
+    if faults or not moved:
+        return faults
+    settings_into(CONFIG, settings.values())
+    if moved & {"weather_name", "weather_latitude", "weather_longitude", "timezone"}:
+        weather.forget()
+    if "player_name" in moved:
+        local.rename(CONFIG["spotify"]["player_name"])
+    kept = f" (not saved: {settings.store_error})" if settings.store_error else ""
+    keeper.note(f"settings changed: {', '.join(sorted(moved))}{kept}")
+    return {}
+
+
+def find_places(name: str) -> list[dict]:
+    """Towns of that name, for picking the weather's place (Open-Meteo's search)."""
+    query = urllib.parse.urlencode({"name": name, "count": 8, "language": "en", "format": "json"})
+    url = f"https://geocoding-api.open-meteo.com/v1/search?{query}"
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        return places_found(json.load(resp))
+
+
+def status() -> dict:
+    """How things stand, in short, for the settings page."""
+    now = time.time()
+    beat = keeper.beat if keeper.last_beat else {}
+    sound = beat.get("audio") if isinstance(beat.get("audio"), dict) else None
+    playing = spotify.state()
+    return {
+        "version": VERSION,
+        "hub": {
+            "state": keeper.state,
+            "app": keeper.app_name,
+            "casts": keeper.casts,
+            "beat_age": round(now - keeper.last_beat) if keeper.last_beat else None,
+            "page_up": beat.get("up"),
+            "visible": beat.get("visible"),
+        },
+        "sound": sound and {
+            name: sound.get(name)
+            for name in ("mode", "state", "connected", "underruns", "drops", "stalls", "ahead", "output")
+        },
+        "player": local.debug(),
+        "spotify": {
+            name: playing.get(name)
+            for name in ("configured", "connected", "needs_login", "error", "active", "playing",
+                         "title", "artist", "device", "on_dashboard")
+        },
+        # What .env decides: shown, not changed, on the settings page.
+        "fixed": {
+            "hub_host": CONFIG["hub_host"],
+            "public_url": CONFIG["public_url"],
+            "cast_app_id": CONFIG["cast_app_id"],
+        },
+        "store_error": settings.store_error,
+        "events": [event[:200] for event in keeper.events[-15:]],
+    }
 
 
 def link_player() -> None:
@@ -533,6 +661,7 @@ class Handler(BaseHTTPRequestHandler):
                     "timezone": CONFIG["timezone"],
                     "hour12": CONFIG.get("hour12", False),
                     "night": CONFIG["night"],
+                    "look": CONFIG["look"],
                     "version": page_version(),
                     "weather": weather.get(),
                 }
@@ -542,7 +671,25 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/player":
             # The settings to try out ride along: the page asks this every
             # two seconds, so a change reaches it at once.
-            self._json({**spotify.state(), "local": local.info(), "tuning": tuning.values()})
+            # So does the count of changes on the settings page: when it
+            # moves, the page asks for /api/state at once.
+            self._json({**spotify.state(), "local": local.info(), "tuning": tuning.values(),
+                        "settings": settings.revision})
+        elif path == "/api/settings":
+            self._json({"settings": settings.describe()})
+        elif path == "/api/status":
+            self._json(status())
+        elif path == "/api/places":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            name = " ".join(query.get("name", [""])[0].split())[:80]
+            if len(name) < 2:
+                self._json({"places": []})
+                return
+            try:
+                self._json({"places": find_places(name)})
+            except Exception as err:
+                log.warning("looking up %r failed: %s", name, err)
+                self._json({"places": [], "message": "The town search is not answering. Try again in a moment."}, 502)
         elif path == "/api/tuning":
             self._json({"tuning": tuning.values()})
         elif path == "/api/library":
@@ -673,6 +820,30 @@ class Handler(BaseHTTPRequestHandler):
                 f"{'ok' if ok else 'failed: ' + message}"
             )
             self._json({"ok": ok, "message": message})
+        elif path == "/api/settings":
+            try:
+                faults = change_settings(json.loads(raw))
+            except ValueError:
+                faults = {"": "that is not JSON"}
+            if faults:
+                self._json({"ok": False, "faults": faults}, 400)
+                return
+            self._json({"ok": True, "settings": settings.describe(), "store_error": settings.store_error})
+        elif path == "/api/action":
+            try:
+                action = str(json.loads(raw).get("action"))
+            except (ValueError, AttributeError):
+                action = "?"
+            if action == "cast_again":
+                ok, message = keeper.cast_again()
+            elif action == "restart_player":
+                ok = local.restart()
+                message = ("Restarting the player; it is ready again in about ten seconds."
+                           if ok else "This server has no player of its own.")
+            else:
+                ok, message = False, "No such action."
+            keeper.note(f"{action} from {self.client_address[0]}: {'ok' if ok else 'not done: ' + message}")
+            self._json({"ok": ok, "message": message})
         elif path == "/api/tuning":
             try:
                 fault = tuning.change(json.loads(raw))
@@ -722,7 +893,15 @@ class Handler(BaseHTTPRequestHandler):
             local.hub.unsubscribe(feed)
 
     def _static(self, path: str) -> None:
-        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        if path == "/settings/":
+            # The page names its files relative to its own address, so the
+            # slash would send it looking for them in the wrong folder.
+            self.send_response(302)
+            self.send_header("Location", "../settings")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        rel = "index.html" if path in ("", "/") else "settings.html" if path == "/settings" else path.lstrip("/")
         target = (WEB / rel).resolve()
         if WEB.resolve() not in target.parents or not target.is_file():
             self._json({"error": "not found"}, 404)

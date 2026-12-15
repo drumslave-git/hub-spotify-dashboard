@@ -10,8 +10,9 @@
 //   lead: ms              how far ahead of the clock sound is queued after a silence (250)
 //   piece: ms             the shortest piece of sound queued on its own (50)
 //   ahead: ms             the most sound kept queued; more than that is skipped (1500)
-//   visualizer: "off"     no spectrum, glow or breathing cover while music plays
-//   motion: "off"         no moving sky and weather icon
+//
+// What the household would set for good (the visualizer, the moving sky) is
+// on the settings page instead.
 import { demo } from './environment';
 
 export type Tuning = Record<string, string | number>;
@@ -37,7 +38,6 @@ export function tunedNumber(name: string, fallback: number, lowest: number, high
   return Number.isFinite(value) ? Math.max(lowest, Math.min(highest, value)) : fallback;
 }
 export const tunedText = (name: string, fallback: string) => (name in tuning ? String(tuning[name]) : fallback);
-export const switchedOff = (name: string) => tunedText(name, 'on') === 'off';
 
 let reloading = false;
 /** Called with the settings in each answer from the server. */

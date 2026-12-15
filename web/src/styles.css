@@ -1,16 +1,7 @@
 @import "tailwindcss";
+@import "./theme.css";
 
 @theme {
-  --font-sans: "DM Sans", "Google Sans", Roboto, "Segoe UI", system-ui, sans-serif;
-
-  --color-bg: #0b0d10;
-  --color-panel: #121418;
-  --color-raised: #1e2229;
-  --color-line: #262b33;
-  --color-fg: #f3f0ea;
-  --color-muted: #8b9199;
-  --color-warm: #f0b25a;
-  --color-cool: #7db4e8;
   /* Taken from the album cover (lib/tint.ts): a deep tone for the background
      and a light tone of the same hue for the main buttons. */
   --color-tint: #24272d;
@@ -77,5 +68,5 @@
 @media (prefers-reduced-motion: reduce) {
   .weather-icon *, .sky * { animation: none !important; }
 }
-/* The same when motion is switched off from the server (lib/tuning.ts). */
+/* The same when motion is switched off on the settings page. */
 .still .weather-icon *, .still .sky * { animation: none !important; }

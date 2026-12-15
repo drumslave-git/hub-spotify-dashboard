@@ -6,12 +6,14 @@ settings from here. They are set with one request, reach the running page
 within seconds (it loads afresh to apply them), and are kept across restarts,
 so a setting that turns out right stays until it is made the default.
 
-    curl -X POST https://<server>/api/tuning -d '{"visualizer": "off"}'
-    curl -X POST https://<server>/api/tuning -d '{"visualizer": null}'    back to the default
-    curl https://<server>/api/tuning                                      what is set now
+    curl -X POST https://<server>/api/tuning -d '{"lead": 800}'
+    curl -X POST https://<server>/api/tuning -d '{"lead": null}'    back to the default
+    curl https://<server>/api/tuning                                what is set now
 
 What each setting does is with the page code that reads it
 (web/src/lib/tuning.ts). A name the page does not know changes nothing.
+These are for finding a fault; what the household sets for good is on the
+settings page (settings.py).
 """
 from __future__ import annotations
 

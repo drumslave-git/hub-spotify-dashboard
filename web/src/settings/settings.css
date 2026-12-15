@@ -1,0 +1,114 @@
+@import "tailwindcss";
+@import "../theme.css";
+
+/* The settings page: read on a phone or PC, at arm's length, with a keyboard.
+   Controls are the browser's own, coloured to match the dashboard. */
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    accent-color: var(--color-warm);
+  }
+  html {
+    /* The bar with Save sits over the bottom of the page: a field that gets
+       the focus must scroll clear of it. */
+    scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    line-height: 1.45;
+    overflow-wrap: break-word;
+  }
+  h1, h2 { text-wrap: balance; }
+  :focus-visible {
+    outline: 3px solid var(--color-cool);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Text, time and number fields. 16 px at least, or phones zoom in on focus. */
+  .field-input {
+    font: inherit;
+    font-size: max(1rem, 1em);
+    inline-size: 100%;
+    min-block-size: 3rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid #5d6570;   /* 3:1 against the card it sits on */
+    border-radius: 0.75rem;
+    background: var(--color-bg);
+    color: var(--color-fg);
+  }
+  .field-input::placeholder { color: var(--color-muted); }
+  .field-input:user-invalid,
+  .field-input[aria-invalid="true"] { border-color: #ff9a8d; }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-block-size: 3rem;
+    padding: 0.5rem 1.25rem;
+    border: 1px solid #5d6570;
+    border-radius: 999px;
+    background: var(--color-raised);
+    color: var(--color-fg);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.12s, opacity 0.12s;
+  }
+  .button:hover { background: #2a3039; }
+  .button:active { background: #333a45; }
+  .button[disabled] { opacity: 0.5; cursor: default; }
+  .button-main {
+    border-color: transparent;
+    background: var(--color-warm);
+    color: var(--color-bg);
+    font-weight: 600;
+  }
+  .button-main:hover { background: #f6c47c; }
+  .button-main:active { background: #ffd49a; }
+
+  /* On or off. A checkbox underneath, so the keyboard and screen readers
+     treat it as one; drawn here because only Safari draws `switch` itself. */
+  .switch {
+    appearance: none;
+    flex: none;
+    position: relative;
+    inline-size: 3.25rem;
+    block-size: 2rem;
+    margin: 0;
+    border: 1px solid #6b7480;
+    border-radius: 999px;
+    background: var(--color-raised);
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s;
+  }
+  .switch::before {
+    content: "";
+    position: absolute;
+    inset-block: 3px;
+    inset-inline-start: 3px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--color-muted);
+    transition: translate 0.15s, background-color 0.15s;
+  }
+  .switch:checked {
+    border-color: var(--color-warm);
+    background: var(--color-warm);
+  }
+  .switch:checked::before {
+    translate: 1.25rem 0;
+    background: var(--color-bg);
+  }
+  .switch:focus-visible { outline-offset: 3px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .switch, .switch::before, .button { transition: none; }
+  }
+}

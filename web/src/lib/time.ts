@@ -9,6 +9,12 @@ function parts(d: Date, opts: Intl.DateTimeFormatOptions, tz?: string): Record<s
   return out;
 }
 
+/** The timezone if this browser knows it; otherwise none, which means the
+ *  device's own. A browser throws on an unknown one, and the page with it. */
+export function knownZone(tz?: string): string | undefined {
+  try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return tz; } catch { return undefined; }
+}
+
 export interface ClockFace {
   hour: string; minute: string; ampm: string | null;
   weekday: string; day: string; month: string;

@@ -12,11 +12,15 @@ services:
     # page is served on PORT.
     network_mode: host
 
-    # Holds the Spotify sign-in (spotify.json). The container makes the folder
-    # writable for its own user on start.
+    # Holds the Spotify sign-in (spotify.json) and what is changed on the
+    # settings page (settings.json). The container makes the folder writable
+    # for its own user on start.
     volumes:
       - "${DATA_PATH:-./data}:/app/data"
 
+    # The clock, night mode, weather, player name and voice takeover can also be
+    # changed on the settings page (<PUBLIC_URL>settings); its values win over
+    # the ones here.
     environment:
       # ---- Required: compose refuses to start until these are set in .env ----
 

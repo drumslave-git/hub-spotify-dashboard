@@ -18,8 +18,8 @@ clock shows the moon's phase and the next sunrise.
 | *Morning, with rain on the way and the last song ready to resume* | *Golden hour, music playing on the dashboard* |
 | ![Rain falling across the sky beside a paused song](docs/screenshots/rain.png) | ![Night clock with the moon's phase and the next sunrise](docs/screenshots/night.png) |
 | *Rain now; a song paused on another device* | *Night: a dim clock, the moon's phase, the next sunrise* |
-| ![Clear evening with stars: the moon's arc, a crescent between moonrise and moonset](docs/screenshots/evening.png) | |
-| *Evening: the moon's way across the sky in place of the sun's* | |
+| ![Clear evening with stars: the moon's arc, a crescent between moonrise and moonset](docs/screenshots/evening.png) | ![The settings page in a browser: clock, night hours and the weather's place](docs/screenshots/settings.png) |
+| *Evening: the moon's way across the sky in place of the sun's* | *The settings page, opened on a phone or PC* |
 
 - `server.py` serves the page, fetches weather (Open-Meteo), and runs the
   keeper: whenever the Hub is idle it casts the page, and re-casts if the page
@@ -37,6 +37,29 @@ clock shows the moon's phase and the next sunrise.
   stops the Hub from closing it, and it plays the server's audio stream.
   While music plays the page takes the colour of the album cover, picked with
   Google's `material-color-utilities`.
+- `settings.py` keeps what is changed on the settings page
+  (`web/settings.html`, `web/src/settings/`).
+
+## Settings page
+
+Open `https://hub.example.com/settings` (your address) in a browser on a
+phone or PC. It is not shown on the Hub. There you can change:
+
+- the clock (12 or 24 hours, timezone) and the hours of the dim night clock;
+- the weather's place, found by the town's name;
+- what moves: the music's spectrum and glow, the sky and the weather icon;
+- the dashboard's name in Spotify, and whether it takes over music started
+  by voice; the Spotify sign-in is there too.
+
+Below that it shows how the Hub, its sound and the player are doing, with
+buttons to cast the dashboard again and to restart the player.
+
+Saved changes reach the Hub within seconds, without a restart, and are kept in
+`data/settings.json`. They win over `.env`, whose values are the starting
+point: each changed setting has a "Back to ..." link, and one put back follows
+`.env` again. The page has no password, like the rest of the dashboard: anyone
+who can open the dashboard's address can change its settings, so keep that
+address inside your home network.
 
 ## How music works
 
@@ -106,7 +129,7 @@ default when the dashboard's address is plain http, for running locally).
 
 The pictures above come from `python tools/screenshots.py`, which builds the
 page, serves it with made-up weather for London and captures it in headless
-Chrome at the Hub's 1024x600. Run it after any change to how the page looks and commit the
+Chrome at the Hub's 1024x600 (the settings page at a PC browser's size). Run it after any change to how the page looks and commit the
 new images with that change.
 
 ## Releases
@@ -147,7 +170,8 @@ instead of pulling, copy the whole repository and use
 `docker compose up -d --build`.
 
 Settings are environment variables, set in `.env`. Compose refuses to start
-(and names the variable) while a required one is missing.
+(and names the variable) while a required one is missing. Those marked * can
+be changed later on the [settings page](#settings-page), whose value then wins.
 
 Required:
 
@@ -155,8 +179,8 @@ Required:
 |---|---|
 | `HUB_HOST` | The Hub's IP address. Give it a fixed DHCP lease. |
 | `PUBLIC_URL` | The dashboard's HTTPS address, which the Hub loads the page from. |
-| `TZ` | Timezone of the clock, e.g. `Europe/London`. |
-| `WEATHER_NAME`, `WEATHER_LAT`, `WEATHER_LON` | Weather location: label and coordinates. |
+| `TZ` * | Timezone of the clock, e.g. `Europe/London`. |
+| `WEATHER_NAME`, `WEATHER_LAT`, `WEATHER_LON` * | Weather location: label and coordinates. |
 | `SPOTIFY_CLIENT_ID` | Your Spotify app's client ID. |
 
 Optional:
@@ -164,14 +188,14 @@ Optional:
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8765` | Port the page is served on; the reverse proxy points here. |
-| `HOUR12` | `false` | 12-hour clock. |
-| `NIGHT_FROM`, `NIGHT_TO` | `23:00`, `07:00` | Night mode: a dim clock only while nothing plays; a touch brings the dashboard back for a minute. `NIGHT_FROM=off` disables it. |
+| `HOUR12` * | `false` | 12-hour clock. |
+| `NIGHT_FROM`, `NIGHT_TO` * | `23:00`, `07:00` | Night mode: a dim clock only while nothing plays; a touch brings the dashboard back for a minute. `NIGHT_FROM=off` disables it. |
 | `SPOTIFY_REDIRECT_URI` | `PUBLIC_URL` + `api/spotify/callback` | Where Spotify returns after sign-in. |
-| `SPOTIFY_PLAYER_NAME` | `Dashboard` | Name of the dashboard's own player in Spotify. |
+| `SPOTIFY_PLAYER_NAME` * | `Dashboard` | Name of the dashboard's own player in Spotify. |
 | `CAST_APP_ID` | public DashCast app | Your own Cast app ID. |
-| `VOICE_TAKEOVER` | `true` | Move Spotify sessions started on the Hub into the dashboard. |
+| `VOICE_TAKEOVER` * | `true` | Move Spotify sessions started on the Hub into the dashboard. |
 | `HUBDASH_IMAGE` | published `:latest` | Image to run, e.g. to pin a release. |
-| `DATA_PATH` | `./data` | Folder that holds the Spotify sign-in. |
+| `DATA_PATH` | `./data` | Folder that holds the Spotify sign-in and the settings page's settings. |
 
 Only one instance may point at a Hub; two would keep re-casting over each other.
 
@@ -236,16 +260,16 @@ Only one instance may point at a Hub; two would keep re-casting over each other.
   looks.
 - A fault that shows only on the Hub can be narrowed down there: the page
   takes a few settings from the server while it runs. Set one with
-  `curl -X POST http://<server>:8765/api/tuning -d '{"visualizer": "off"}'`
+  `curl -X POST http://<server>:8765/api/tuning -d '{"lead": 800}'`
   and the page on the Hub loads afresh with it within seconds; `null` in
   place of a value clears it, and `GET /api/tuning` shows what is set. The
   settings are kept in the data folder across restarts, and `beat.tuning`
-  shows the ones the page runs with.
+  shows the ones the page runs with. Switch the music's picture and the moving
+  sky off on the settings page first: they are the likeliest to keep the Hub
+  busy.
 
   | Setting | Values | What it does |
   | --- | --- | --- |
-  | `visualizer` | `off` | no spectrum, glow or breathing cover while music plays |
-  | `motion` | `off` | the sky and the weather icon stop moving |
   | `lead` | ms, default 250 | how far ahead sound is queued after a silence |
   | `piece` | ms, default 50 | the shortest piece of sound queued on its own |
   | `ahead` | ms, default 1500 | the most sound kept queued before it is skipped |

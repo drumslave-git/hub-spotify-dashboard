@@ -14,12 +14,15 @@ export interface Weather {
 }
 
 export interface NightHours { from: string; to: string }
+/** What moves on the page; set on the settings page. */
+export interface Look { visualizer: boolean; motion: boolean }
 
 export interface ServerState {
   now: number;
   timezone?: string;
   hour12?: boolean;
   night?: NightHours | null;
+  look?: Look;
   version: string;
   weather: Weather | null;
 }
@@ -52,6 +55,8 @@ export interface Player {
   error?: string;
   /** Settings to try out, set on the server (lib/tuning.ts). */
   tuning?: Record<string, string | number>;
+  /** How often the settings page's settings have changed (lib/settingsRevision.ts). */
+  settings?: number;
 }
 
 export interface LibraryEntry { uri: string; name: string; art?: string | null; kind: string }

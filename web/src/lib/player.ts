@@ -6,6 +6,7 @@ import { cutSound, onSoundChange, reloadForSound, soundBlocked, startSound, unlo
 import { DEMO } from './demo';
 import { pageStatus } from './heartbeat';
 import { demo } from './environment';
+import { settingsRevision } from './settingsRevision';
 import { followTuning } from './tuning';
 
 /** Paused for longer than this, the screen goes back to the clock. */
@@ -91,6 +92,7 @@ export function usePlayer(offset: RefObject<number>) {
       .then((r) => r.json())
       .then((p: Player) => {
         followTuning(p.tuning);
+        settingsRevision(p.settings);
         if (Date.now() >= s.holdUntil) show(p);
       })
       .catch(() => {});
