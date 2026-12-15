@@ -77,3 +77,5 @@
 @media (prefers-reduced-motion: reduce) {
   .weather-icon *, .sky * { animation: none !important; }
 }
+/* The same when motion is switched off from the server (lib/tuning.ts). */
+.still .weather-icon *, .still .sky * { animation: none !important; }

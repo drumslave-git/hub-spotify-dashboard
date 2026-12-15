@@ -3,8 +3,17 @@
 // the Web Audio clock, so pausing and skipping can cut it off at once.
 import { heartbeat, pageStatus } from './heartbeat';
 import { demo, isCast, loadedAt, params } from './environment';
+import { tunedNumber, tunedText } from './tuning';
 
-const RATE = 44100, LEAD = 0.25, MAX_AHEAD = 1.5, MIN_BYTES = RATE * 4 / 20;
+const RATE = 44100;
+// How the sound is queued. Each can be set from the server to try another
+// value on the Hub itself (see tuning.ts).
+/** Seconds ahead of the clock that the first sound after a silence is queued. */
+const LEAD = tunedNumber('lead', 250, 50, 5000) / 1000;
+/** The most sound kept queued, in seconds; what arrives beyond it is skipped. */
+const MAX_AHEAD = Math.max(LEAD + 0.25, tunedNumber('ahead', 1500, 300, 10000) / 1000);
+/** The shortest piece of sound queued on its own, in bytes. */
+const MIN_BYTES = Math.round(RATE * tunedNumber('piece', 50, 10, 2000) / 1000) * 4;
 /** Nothing at all from the sound stream for this long, and it is taken as dead. */
 const STALL_MS = 30000;
 
@@ -14,6 +23,22 @@ export const audio = {
   state: 'off' as string,
   connected: false, kb: 0, played: 0,
   underruns: 0, drops: 0, reconnects: 0, stalls: 0, level: 0, rate: 0,
+  /** Pieces of sound queued so far. */
+  pieces: 0,
+  /** Sound still queued when the latest piece arrived, in ms: the safety margin. */
+  ahead: 0,
+};
+// The same over the time since the last heartbeat: the smallest margin seen.
+let aheadLowest = Infinity;
+// The device's sound clock against its wall clock, sampled every second. A
+// device that cannot keep up with playing leaves its sound clock behind.
+const clock = {
+  /** ms the sound clock fell behind in the seconds it did, added up. */
+  behind: 0,
+  /** The most it fell behind in one second since the last heartbeat (ms). */
+  worst: 0,
+  /** Wall clock minus sound clock since the sound started (ms): the net of it. */
+  drift: 0,
 };
 (window as unknown as { dashAudio: typeof audio }).dashAudio = audio;   // readable from a debugging console
 
@@ -38,10 +63,11 @@ export function startSound() {
   if (!isCast && params.get('player') !== '1') return;
   started = true;
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AC || !window.ReadableStream || params.get('audio') === 'element') { startElement(); return; }
+  const element = params.get('audio') === 'element' || tunedText('sound', 'webaudio') === 'element';
+  if (!AC || !window.ReadableStream || element) { startElement(); return; }
   audio.mode = 'webaudio';
   let c: AudioContext;
-  try { c = new AC({ sampleRate: RATE, latencyHint: 'playback' }); } catch { c = new AC(); }
+  try { c = new AC({ sampleRate: RATE, latencyHint: latencyAsked() }); } catch { c = new AC(); }
   ctx = c;
   gain = c.createGain();
   analyser = c.createAnalyser();
@@ -59,7 +85,69 @@ export function startSound() {
     heartbeat('audio:' + c.state);
     changed();
   };
+  watchClock(c);
   readStream();
+}
+
+function latencyAsked(): AudioContextLatencyCategory | number {
+  const asked = tunedText('latency', 'playback');
+  if (asked === 'interactive' || asked === 'balanced' || asked === 'playback') return asked;
+  const seconds = Number(asked);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 'playback';
+}
+
+function watchClock(c: AudioContext) {
+  let first: AudioTimestamp | null = null, last: AudioTimestamp | null = null;
+  setInterval(() => {
+    let stamp: AudioTimestamp | null = null;
+    try { stamp = c.state === 'running' ? c.getOutputTimestamp() : null; } catch { /* not offered */ }
+    // Nothing has come out yet, or the sound is held: start over when it runs.
+    if (!stamp || !stamp.performanceTime || stamp.contextTime == null) { first = last = null; return; }
+    const behindSince = (from: AudioTimestamp) =>
+      stamp.performanceTime! - from.performanceTime! - (stamp.contextTime! - from.contextTime!) * 1000;
+    if (last) {
+      const behind = Math.round(behindSince(last));
+      if (behind > 5) {
+        clock.behind += behind;
+        if (behind > clock.worst) clock.worst = behind;
+      }
+    }
+    first ??= stamp;
+    clock.drift = Math.round(behindSince(first));
+    last = stamp;
+  }, 1000);
+}
+
+/** What the device says of its own sound output, where it does (Chrome's playbackStats). */
+function outputStats() {
+  try {
+    const stats = (ctx as unknown as { playbackStats?: Record<string, number> } | null)?.playbackStats;
+    if (!stats) return null;
+    return {
+      underruns: stats.underrunEvents,
+      underrunMs: Math.round(stats.underrunDuration * 1000),
+      seconds: Math.round(stats.totalDuration),
+      latencyMs: Math.round(stats.averageLatency * 1000),
+      latencyMostMs: Math.round(stats.maximumLatency * 1000),
+    };
+  } catch { return null; }
+}
+
+/** How the sound fares, for the heartbeat; the "since the last heartbeat" numbers start over. */
+export function soundReport() {
+  const ms = (seconds: number | undefined) => (seconds == null ? null : Math.round(seconds * 1000));
+  const report = {
+    ...audio,
+    kb: Math.round(audio.kb),
+    played: Math.round(audio.played),
+    aheadLowest: aheadLowest === Infinity ? null : aheadLowest,
+    clock: { ...clock },
+    output: outputStats(),
+    latency: ctx ? { base: ms(ctx.baseLatency), output: ms(ctx.outputLatency) } : null,
+  };
+  aheadLowest = Infinity;
+  clock.worst = 0;
+  return report;
 }
 
 function readStream() {
@@ -124,8 +212,13 @@ function queueSamples(bytes: Uint8Array) {
   if (c.state !== 'running' || performance.now() < muteUntil) { baseAt = 0; return; }
   const now = c.currentTime;
   let at = baseAt + framesQueued / RATE;
+  const running = !!baseAt && quiet < 1000;   // in the middle of music, not after a pause
+  if (running) {
+    audio.ahead = Math.round((at - now) * 1000);
+    if (audio.ahead < aheadLowest) aheadLowest = audio.ahead;
+  }
   if (!baseAt || at < now + 0.02) {
-    if (baseAt && quiet < 1000) audio.underruns++;
+    if (running) audio.underruns++;
     baseAt = Math.ceil((now + LEAD) * RATE) / RATE;   // on a sample boundary
     framesQueued = 0;
     at = baseAt;
@@ -151,6 +244,7 @@ function queueSamples(bytes: Uint8Array) {
   if (sources.length > 40) sources.shift();
   framesQueued += frames;
   audio.played += frames / RATE;
+  audio.pieces++;
 }
 
 /** Stop what is already queued (pause or skip pressed here): no trailing sound. */

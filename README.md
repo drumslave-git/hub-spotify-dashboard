@@ -218,6 +218,39 @@ Only one instance may point at a Hub; two would keep re-casting over each other.
   the last error), `beat.timers` any long pause in the page's timers (the
   page was frozen) and `beat.mem` its memory use; a failed heartbeat also
   shows up under `events` as `beat-failed`.
+- Sound that stutters on the Hub: `beat.audio` says which part is at fault.
+  `ahead` is how much sound (ms) was still queued when the latest piece
+  arrived, `aheadLowest` the least of that since the heartbeat before, and
+  `underruns` counts the times the queue ran dry: these go bad when the sound
+  reaches the Hub late (the network, or the server). `drops` counts sound
+  skipped because more than a second and a half was waiting. If all of that
+  is steady and it still stutters, the Hub is not keeping up with playing
+  what it has: `clock` compares its sound clock with its wall clock (`behind`
+  and `worst`, in ms, grow when the sound clock stops and starts), `output`
+  is the browser's own count of gaps in its sound output where it keeps one,
+  and `beat.load` shows how busy the page keeps the Hub (`late`: a 100 ms
+  timer firing late; `long`: tasks that held the page for over 50 ms;
+  `frames`: how smoothly the music's picture is drawn).
+  `http://<server>:8765/api/debug/sound` lists these reports for the last two
+  hours, one per heartbeat, since a stutter is usually over before anyone
+  looks.
+- A fault that shows only on the Hub can be narrowed down there: the page
+  takes a few settings from the server while it runs. Set one with
+  `curl -X POST http://<server>:8765/api/tuning -d '{"visualizer": "off"}'`
+  and the page on the Hub loads afresh with it within seconds; `null` in
+  place of a value clears it, and `GET /api/tuning` shows what is set. The
+  settings are kept in the data folder across restarts, and `beat.tuning`
+  shows the ones the page runs with.
+
+  | Setting | Values | What it does |
+  | --- | --- | --- |
+  | `visualizer` | `off` | no spectrum, glow or breathing cover while music plays |
+  | `motion` | `off` | the sky and the weather icon stop moving |
+  | `lead` | ms, default 250 | how far ahead sound is queued after a silence |
+  | `piece` | ms, default 50 | the shortest piece of sound queued on its own |
+  | `ahead` | ms, default 1500 | the most sound kept queued before it is skipped |
+  | `latency` | `interactive`, `balanced`, `playback` (default) or seconds | the sound buffer asked of the device |
+  | `sound` | `element` | play through an `<audio>` element instead of Web Audio |
 - `docker logs -f hubdash` shows the same events live.
 
 ## Local development (Windows)

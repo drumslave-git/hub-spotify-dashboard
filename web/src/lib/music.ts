@@ -4,6 +4,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { analyser, ctx } from './audio';
 import { pageStatus } from './heartbeat';
+import { frameDrawn, framesStopped } from './load';
 import { rgb } from './sky';
 import { NEUTRAL } from './tint';
 
@@ -52,6 +53,7 @@ export function useMusic(
       raf = requestAnimationFrame(frame);
       if (t - last < 32) return;
       last = t;
+      frameDrawn(t);
       const levels = levelsNow(t, bins);
       for (let i = 0; i < BARS; i++) shown[i] = levels[i] > shown[i] ? levels[i] : Math.max(0, shown[i] - 0.03);
 
@@ -83,6 +85,7 @@ export function useMusic(
 
     return () => {
       cancelAnimationFrame(raf);
+      framesStopped();
       pageStatus.visualizer = false;
       g.clearRect(0, 0, W, H);
       if (glow.current) glow.current.style.opacity = '0';

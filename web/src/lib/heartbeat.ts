@@ -1,8 +1,10 @@
 // The heartbeat: what the page is doing and what it learns about the device it
 // runs on, posted to the server every 15 seconds and on every notable event.
 // The server re-casts the page when the beats stop; /api/debug shows the last.
-import { audio } from './audio';
+import { soundReport } from './audio';
 import { loadedAt } from './environment';
+import { loadReport, startLoadWatch } from './load';
+import { tuning, tuningFault } from './tuning';
 
 /** What the page is doing, kept up to date by the app; sent with each beat. */
 export const pageStatus = {
@@ -86,7 +88,9 @@ export function heartbeat(event?: string) {
       tint: getComputedStyle(document.documentElement).getPropertyValue('--color-tint').trim(),
     },
     player: pageStatus.player,
-    audio: { ...audio, kb: Math.round(audio.kb), played: Math.round(audio.played) },
+    audio: soundReport(),
+    load: loadReport(),
+    tuning: tuningFault.text ? { ...tuning, fault: tuningFault.text } : tuning,
     sky: pageStatus.sky,
     visualizer: pageStatus.visualizer,
     sent,
@@ -122,6 +126,7 @@ export function startHeartbeat() {
   document.addEventListener('resume', () => heartbeat('resume'));
   window.addEventListener('pagehide', () => heartbeat('pagehide'));
   window.addEventListener('error', (e) => heartbeat('js-error: ' + e.message));
+  startLoadWatch();
   heartbeat('loaded');
   setInterval(() => heartbeat(), 15 * 1000);
 }

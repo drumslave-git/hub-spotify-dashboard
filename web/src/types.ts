@@ -50,6 +50,8 @@ export interface Player {
   local_ready?: boolean;
   needs_login?: boolean;
   error?: string;
+  /** Settings to try out, set on the server (lib/tuning.ts). */
+  tuning?: Record<string, string | number>;
 }
 
 export interface LibraryEntry { uri: string; name: string; art?: string | null; kind: string }

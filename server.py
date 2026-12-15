@@ -30,6 +30,7 @@ from pychromecast.controllers.dashcast import DashCastController
 import moon
 from player import SILENCE, LocalPlayer, wav_header
 from spotify import LISTED_CHECK, Spotify
+from tuning import Tuning
 
 ROOT = Path(__file__).parent
 # The built page (`npm run build` in web/; the Docker image builds it).
@@ -247,6 +248,8 @@ class Keeper(threading.Thread):
     # this. If it is covered anyway, launching it again does not bring it
     # back, so after this long hidden it is closed and re-cast.
     HIDDEN_GRACE = 30
+    # How many of the page's reports on its sound are kept (two hours' worth).
+    SOUND_LOG = 480
 
     def __init__(self) -> None:
         super().__init__(daemon=True, name="keeper")
@@ -260,6 +263,7 @@ class Keeper(threading.Thread):
         self.beat: dict = {}
         self.hidden_since: float | None = None   # page reported itself covered
         self.events: list[str] = []
+        self.sound_log: list[dict] = []
 
     def note(self, text: str) -> None:
         log.info(text)
@@ -285,6 +289,19 @@ class Keeper(threading.Thread):
             self.hidden_since = self.hidden_since or self.last_beat
         else:
             self.hidden_since = None
+        # What the page says of its sound, beat by beat: a stutter is over by
+        # the time anyone looks, and the last beat alone does not show it.
+        sound = beat.get("audio")
+        if isinstance(sound, dict) and sound.get("mode") not in (None, "off"):
+            self.sound_log.append({
+                "time": time.strftime("%H:%M:%S"),
+                "up": beat.get("up"),
+                "event": beat.get("event"),
+                "player": beat.get("player"),
+                "audio": sound,
+                "load": beat.get("load"),
+            })
+            del self.sound_log[:-self.SOUND_LOG]
 
     def covered_too_long(self, now: float) -> bool:
         """The page has reported itself hidden for HIDDEN_GRACE seconds, and is
@@ -419,6 +436,8 @@ spotify = Spotify(
 
 # The dashboard's own Spotify device; its audio is streamed to the page.
 local = LocalPlayer(CONFIG["spotify"]["player_name"], CONFIG["port"], note=keeper.note)
+# Settings the page takes from here, for trying things out on the Hub.
+tuning = Tuning(Path(CONFIG["data_dir"]) / "tuning.json")
 spotify.reconnect_player = local.reconnect
 
 
@@ -521,7 +540,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/health":
             self._json({"ok": True})
         elif path == "/api/player":
-            self._json({**spotify.state(), "local": local.info()})
+            # The settings to try out ride along: the page asks this every
+            # two seconds, so a change reaches it at once.
+            self._json({**spotify.state(), "local": local.info(), "tuning": tuning.values()})
+        elif path == "/api/tuning":
+            self._json({"tuning": tuning.values()})
         elif path == "/api/library":
             self._json(spotify.library() if spotify.connected else {"recent": [], "playlists": []})
         elif path == "/api/devices":
@@ -594,9 +617,12 @@ class Handler(BaseHTTPRequestHandler):
                     "spotify_errors": list(spotify.errors),
                     "spotify_refused_until": spotify.limits(),
                     "local": local.debug(),
+                    "tuning": tuning.values(),
                     "events": keeper.events,
                 }
             )
+        elif path == "/api/debug/sound":
+            self._json({"sound": keeper.sound_log})
         else:
             self._static(path)
 
@@ -647,6 +673,17 @@ class Handler(BaseHTTPRequestHandler):
                 f"{'ok' if ok else 'failed: ' + message}"
             )
             self._json({"ok": ok, "message": message})
+        elif path == "/api/tuning":
+            try:
+                fault = tuning.change(json.loads(raw))
+            except ValueError:
+                fault = "that is not JSON"
+            if fault:
+                self._json({"ok": False, "message": fault, "tuning": tuning.values()}, 400)
+                return
+            kept = f" (not saved: {tuning.store_error})" if tuning.store_error else ""
+            keeper.note(f"tuning from {self.client_address[0]}: {json.dumps(tuning.values())}{kept}")
+            self._json({"ok": True, "tuning": tuning.values()})
         else:
             self._json({"error": "not found"}, 404)
 

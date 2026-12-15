@@ -17,6 +17,7 @@ import { usePlayer, type Action } from './lib/player';
 import { moonName, moonPassNow, moonPath, moonPhase, skyLook, sunToday } from './lib/sky';
 import { clockFace, fmtMin, localNow, wallTime } from './lib/time';
 import { useTint } from './lib/tint';
+import { switchedOff } from './lib/tuning';
 import { tryOut } from './lib/weather';
 
 /** The clock: ticks every second, and notices when the page was frozen. */
@@ -127,6 +128,8 @@ export default function App() {
 
   // The receiver and the heartbeat start once the page is on screen.
   useEffect(() => { startCastReceiver(); startHeartbeat(); }, []);
+  // Everything that moves by itself can be stilled, to see what it costs the Hub.
+  useEffect(() => { document.documentElement.classList.toggle('still', switchedOff('motion')); }, []);
 
   useEffect(() => {
     const onTouch = () => {
@@ -144,7 +147,7 @@ export default function App() {
   const art = ready ? shown?.art ?? null : null;
   const tint = useTint(art);
   const canvas = useRef<HTMLCanvasElement>(null), glow = useRef<HTMLDivElement>(null), artRef = useRef<HTMLDivElement>(null);
-  const music = !!(player?.active && player.playing && nowPlayingShown && !nightOn &&
+  const music = !!(player?.active && player.playing && nowPlayingShown && !nightOn && !switchedOff('visualizer') &&
                    (demo || (analyser && player.on_dashboard && soundRunning())));
   useMusic(music, tint.hi, canvas, glow, artRef);
 

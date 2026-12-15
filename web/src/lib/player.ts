@@ -6,6 +6,7 @@ import { cutSound, onSoundChange, reloadForSound, soundBlocked, startSound, unlo
 import { DEMO } from './demo';
 import { pageStatus } from './heartbeat';
 import { demo } from './environment';
+import { followTuning } from './tuning';
 
 /** Paused for longer than this, the screen goes back to the clock. */
 const PAUSE_KEEP = 3 * 60 * 1000;
@@ -88,7 +89,10 @@ export function usePlayer(offset: RefObject<number>) {
     if (Date.now() < s.holdUntil) return;   // let a just-sent command take effect first
     fetch('/api/player', { cache: 'no-store' })
       .then((r) => r.json())
-      .then((p: Player) => { if (Date.now() >= s.holdUntil) show(p); })
+      .then((p: Player) => {
+        followTuning(p.tuning);
+        if (Date.now() >= s.holdUntil) show(p);
+      })
       .catch(() => {});
   }
 

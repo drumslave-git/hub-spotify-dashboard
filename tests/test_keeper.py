@@ -62,6 +62,26 @@ class BeatSummaryTests(unittest.TestCase):
         self.assertIsNone(keeper.hidden_since)
         self.assertFalse(keeper.covered_too_long(time.time() + 600))
 
+    def test_reports_on_the_sound_are_kept_beat_by_beat(self):
+        keeper = self.server.Keeper()
+        keeper.page_beat({"up": 10, "audio": {"mode": "off"}})        # no sound on this page
+        keeper.page_beat({"up": 20})                                   # an older page
+        keeper.page_beat({"up": 30, "player": "playing:Dashboard", "event": "audio:running",
+                          "audio": {"mode": "webaudio", "underruns": 2}, "load": {"long": {"tasks": 1}}})
+        self.assertEqual(len(keeper.sound_log), 1)
+        entry = keeper.sound_log[0]
+        self.assertEqual((entry["up"], entry["event"], entry["player"]), (30, "audio:running", "playing:Dashboard"))
+        self.assertEqual(entry["audio"]["underruns"], 2)
+        self.assertEqual(entry["load"], {"long": {"tasks": 1}})
+        self.assertRegex(entry["time"], r"^\d\d:\d\d:\d\d$")
+
+    def test_only_the_latest_reports_on_the_sound_are_kept(self):
+        keeper = self.server.Keeper()
+        for up in range(keeper.SOUND_LOG + 5):
+            keeper.page_beat({"up": up, "audio": {"mode": "webaudio"}})
+        self.assertEqual(len(keeper.sound_log), keeper.SOUND_LOG)
+        self.assertEqual(keeper.sound_log[-1]["up"], keeper.SOUND_LOG + 4)
+
     def test_connection_that_never_got_through_is_ended(self):
         # Left alone, its thread tries to reach the Hub for ever and keeps
         # its sockets: one more at every attempt while the Hub is away.
