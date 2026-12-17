@@ -47,7 +47,7 @@ SHOTS = {
 SETTINGS_SHOT, SETTINGS_WINDOW = "settings", (860, 1239)
 # What it says of the Hub, as on an ordinary evening.
 SETTINGS_STATUS = {
-    "hub": {"state": "showing", "app": "Nest Hub dashboard", "casts": 1, "beat_age": 6, "page_up": 11520,
+    "hub": {"state": "showing", "app": "Nest Hub dashboard", "casts": 1, "beat_age": 6, "page_alive": True, "error_age": None, "page_up": 11520,
             "visible": "visible"},
     "sound": {"mode": "webaudio", "state": "running", "connected": True, "underruns": 0, "drops": 0, "stalls": 0,
               "ahead": 240, "output": None},

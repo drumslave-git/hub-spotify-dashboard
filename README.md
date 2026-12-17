@@ -53,7 +53,11 @@ phone or PC. It is not shown on the Hub. There you can change:
   sign-in is there too.
 
 Below that it shows how the Hub, its sound and the player are doing, with
-buttons to cast the dashboard again and to restart the player.
+buttons to cast the dashboard again and to restart the player. The server
+reaches the Hub's Cast controls (port 8009, to cast and to move music started
+by voice) apart from the page's own reports, so it says so when only those
+controls are out of reach while the dashboard is showing; restarting the Hub
+brings them back.
 
 Saved changes reach the Hub within seconds, without a restart, and are kept in
 `data/settings.json`. They win over `.env`, whose values are the starting

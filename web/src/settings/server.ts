@@ -32,6 +32,10 @@ export interface Status {
   hub: {
     state: string; app: string | null; casts: number;
     beat_age: number | null; page_up: number | null; visible: string | null;
+    /** The page on the Hub has reported lately (the server decides how lately). */
+    page_alive: boolean;
+    /** Seconds since the server lost the Hub's Cast controls (state "error"). */
+    error_age: number | null;
   };
   sound: {
     mode: string; state: string; connected: boolean;

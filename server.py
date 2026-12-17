@@ -315,6 +315,11 @@ class Keeper(threading.Thread):
         self.events: list[str] = []
         self.sound_log: list[dict] = []
         self._cast_asked = False
+        # Since when the Hub's Cast controls cannot be reached (state
+        # "error"). The page on the Hub may well be showing and reporting all
+        # the while: it reports over the network, not through them.
+        self.error_since: float | None = None
+        self._connected = False
 
     def note(self, text: str) -> None:
         log.info(text)
@@ -354,13 +359,19 @@ class Keeper(threading.Thread):
             })
             del self.sound_log[:-self.SOUND_LOG]
 
+    def page_alive(self, now: float) -> bool:
+        """The page on the Hub has reported lately."""
+        return bool(self.last_beat) and now - self.last_beat < self.BEAT_TIMEOUT
+
     def cast_again(self) -> tuple[bool, str]:
         """Asked for on the settings page: put the dashboard on the Hub's
         screen afresh. Returns whether it will happen, and what to tell."""
         if self.state == "disabled":
             return False, "This server is not keeping the dashboard on a Hub."
-        if self.state in ("starting", "error"):
-            return False, "The Hub is not answering right now."
+        if self.state == "starting":
+            return False, "The server is still connecting to the Hub's Cast controls; try again in a moment."
+        if self.state == "error":
+            return False, "The server cannot reach the Hub's Cast controls right now, so it cannot cast the dashboard."
         if self.state == "other-app":
             return False, f"The Hub is showing {self.app_name or 'another app'}; the dashboard returns when that ends."
         self._cast_asked = True
@@ -372,17 +383,25 @@ class Keeper(threading.Thread):
         return bool(
             self.hidden_since
             and now - self.hidden_since >= self.HIDDEN_GRACE
-            and now - self.last_beat < self.BEAT_TIMEOUT
+            and self.page_alive(now)
         )
 
     def run(self) -> None:
         while True:
+            self._connected = False
             try:
                 self._session()
             except Exception as err:
-                self.state = "error"
-                self.note(f"keeper error: {err!r}; reconnecting in 15s")
+                self._failed(err)
                 time.sleep(15)
+
+    def _failed(self, err: Exception) -> None:
+        """The connection to the Hub's Cast controls failed or broke."""
+        self.state = "error"
+        self.error_since = self.error_since or time.time()
+        where = f"the Hub's Cast controls at {CONFIG['hub_host']}:8009"
+        what = f"lost {where}" if self._connected else f"cannot reach {where}"
+        self.note(f"keeper error: {what} ({err!r}); trying again in 15s")
 
     def _session(self) -> None:
         host = CONFIG["hub_host"]
@@ -391,6 +410,8 @@ class Keeper(threading.Thread):
             cast.wait(timeout=20)
             dash = DashCastController()
             cast.register_handler(dash)
+            self._connected = True
+            self.error_since = None
             self.note(f"connected to hub at {host}")
             ours = {APP_DASHCAST, CONFIG["cast_app_id"]} - {""}
             idle_since: float | None = None
@@ -548,6 +569,8 @@ def status() -> dict:
             "app": keeper.app_name,
             "casts": keeper.casts,
             "beat_age": round(now - keeper.last_beat) if keeper.last_beat else None,
+            "page_alive": keeper.page_alive(now),
+            "error_age": round(now - keeper.error_since) if keeper.error_since else None,
             "page_up": beat.get("up"),
             "visible": beat.get("visible"),
         },

@@ -47,6 +47,32 @@ class BeatSummaryTests(unittest.TestCase):
         keeper.beat = {"up": 30}
         self.assertEqual(keeper.beat_summary(), "0s ago, page up 30s")
 
+    def test_unreachable_cast_controls_are_named(self):
+        keeper = self.server.Keeper()
+        keeper._failed(TimeoutError("timed out"))
+        self.assertEqual(keeper.state, "error")
+        self.assertIn("cannot reach the Hub's Cast controls at 192.0.2.10:8009", keeper.events[-1])
+        first = keeper.error_since
+        keeper._connected = True
+        keeper._failed(OSError("reset"))
+        self.assertIn("lost the Hub's Cast controls", keeper.events[-1])
+        self.assertEqual(keeper.error_since, first)   # since the first failure, not the latest
+
+    def test_page_alive_while_it_reports(self):
+        keeper = self.server.Keeper()
+        now = time.time()
+        self.assertFalse(keeper.page_alive(now))
+        keeper.page_beat({"up": 10})
+        self.assertTrue(keeper.page_alive(now))
+        self.assertFalse(keeper.page_alive(now + keeper.BEAT_TIMEOUT + 1))
+
+    def test_cast_again_says_what_is_missing(self):
+        keeper = self.server.Keeper()
+        keeper.state = "error"
+        done, message = keeper.cast_again()
+        self.assertFalse(done)
+        self.assertIn("Cast controls", message)
+
     def test_covered_page_is_recast_after_the_grace(self):
         keeper = self.server.Keeper()
         keeper.page_beat({"visible": "hidden"})

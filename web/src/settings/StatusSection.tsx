@@ -21,7 +21,15 @@ export function hubLine(hub: Status['hub']): [string, boolean] {
     case 'stale': return ['The page stopped reporting; it is being cast again', true];
     case 'covered': return ['The Hub covered the page; it is being cast again', true];
     case 'starting': return ['Connecting to the Hub…', false];
-    case 'error': return ['The Hub is not answering', true];
+    // The server reaches the Hub's Cast controls (to cast, and to move music
+    // started by voice) on one connection; the page reports on another. So
+    // a page that reports is showing, whatever became of the first.
+    case 'error': {
+      const since = hub.error_age != null ? ` for ${duration(hub.error_age)}` : '';
+      return hub.page_alive
+        ? [`Showing the dashboard, but the server has not reached the Hub's Cast controls${since}: casting again and moving music started by voice wait for them`, true]
+        : [since ? `The Hub has not answered${since}` : 'The Hub is not answering', true];
+    }
     case 'disabled': return ['Not connected to one (started with --no-keeper)', false];
     default: return [hub.state, false];
   }
@@ -29,7 +37,7 @@ export function hubLine(hub: Status['hub']): [string, boolean] {
 
 function pageLine(hub: Status['hub']): [string, boolean] {
   if (hub.beat_age == null) return ['No report from the page yet', hub.state === 'showing'];
-  const late = hub.beat_age > 75;
+  const late = !hub.page_alive;
   const up = hub.page_up != null ? `, loaded ${duration(hub.page_up)} ago` : '';
   return [`Last report ${duration(hub.beat_age)} ago${up}`, late];
 }
