@@ -83,6 +83,7 @@ CHECKS = {
     "motion": flag,                       # the sky and the weather icon move
     "player_name": text(40),              # the dashboard's player as Spotify lists it
     "voice_takeover": flag,               # music started on the Hub by voice moves into the dashboard
+    "sound_opus": flag,                   # the music goes to the Hub as Opus, not as plain samples
 }
 
 

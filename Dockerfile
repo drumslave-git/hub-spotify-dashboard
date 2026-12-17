@@ -18,9 +18,10 @@ WORKDIR /app
 
 # The dashboard's own player: Chrome runs Spotify's official web player, and
 # PulseAudio gives it a software sound card whose output the server records.
-# Chrome is only published for amd64.
+# libopus encodes the sound sent to the Hub (opus.py). Chrome is only
+# published for amd64.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg pulseaudio pulseaudio-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg pulseaudio pulseaudio-utils libopus0 \
     && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
        | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
     && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
@@ -33,7 +34,7 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY server.py spotify.py player.py moon.py settings.py tuning.py docker-entrypoint.py VERSION ./
+COPY server.py spotify.py player.py opus.py moon.py settings.py tuning.py docker-entrypoint.py VERSION ./
 COPY --from=web /web/dist ./web/dist
 
 # The service runs as this unprivileged user. The container itself starts as

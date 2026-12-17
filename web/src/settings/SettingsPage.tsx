@@ -20,7 +20,7 @@ type Draft = Omit<Values, 'weather_latitude' | 'weather_longitude'> & {
 
 const NAMES: SettingName[] = [
   'hour12', 'timezone', 'night_on', 'night_from', 'night_to', 'weather_name', 'weather_latitude',
-  'weather_longitude', 'visualizer', 'motion', 'player_name', 'voice_takeover',
+  'weather_longitude', 'visualizer', 'motion', 'player_name', 'voice_takeover', 'sound_opus',
 ];
 
 function valuesOf(kept: KeptSettings, which: 'value' | 'starting'): Values {
@@ -324,6 +324,8 @@ export function SettingsPage() {
           <Switch name="voice_takeover" label="Take over music started by voice" on={draft.voice_takeover}
                   set={(on) => set('voice_takeover', on)}
                   hint="When “Hey Google” starts Spotify on the Hub, the music moves into the dashboard and the dashboard returns to the screen." />
+          <Switch name="sound_opus" label="Compressed sound" on={draft.sound_opus} set={(on) => set('sound_opus', on)}
+                  hint="The music goes to the Hub as Opus, 160 kbit/s, instead of plain samples at 1.4 Mbit/s, so a weak moment of Wi-Fi does not make it stutter. Off is only for comparing." />
         </Section>
       </form>
 

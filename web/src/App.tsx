@@ -6,7 +6,7 @@ import { Bar, PlayerPanel } from './components/Player';
 import { Sheet, type SheetRow, type SheetState } from './components/Sheet';
 import { Sky } from './components/Sky';
 import { Forecast, nextSunrise, NowWeather, RainChart, rainLine, SkyArc } from './components/Weather';
-import { soundRunning, analyser, unlockSound } from './lib/audio';
+import { soundRunning, analyser, chooseCodec, unlockSound } from './lib/audio';
 import { classNames } from './lib/classNames';
 import { DEMO_DEVICES, DEMO_LIBRARY } from './lib/demo';
 import { startCastReceiver } from './lib/castReceiver';
@@ -60,6 +60,7 @@ function useServer(): Server {
           if (Math.abs(offset) < 2000) offset = 0;   // device clock is fine, don't jitter
           if (version && s.version !== version) { location.reload(); return; }
           version = s.version;
+          chooseCodec(s.sound?.opus === false ? 'pcm' : 'opus');
           setServer({ settings: { tz: knownZone(s.timezone), hour12: !!s.hour12, offset }, night: s.night ?? null,
                       look: s.look ?? ALL_MOVING, weather: s.weather, lastOk: Date.now() });
         })

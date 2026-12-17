@@ -25,9 +25,11 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import opus
+
 log = logging.getLogger("player")
 
-RATE = 44100
+RATE = opus.RATE   # the sound card runs at Opus's rate: no resampling anywhere
 CHANNELS = 2
 FRAME = 2 * CHANNELS            # bytes per sample frame (16-bit stereo)
 BYTES_PER_SECOND = RATE * FRAME
@@ -45,15 +47,25 @@ def wav_header() -> bytes:
 
 
 class AudioHub:
-    """Fans the player's audio out to listeners, no faster than real time."""
+    """Fans the player's audio out to listeners, no faster than real time.
+
+    A listener takes plain samples ("pcm") or Opus packets ("opus"). One
+    encoder serves every Opus listener, so a listener that joins late picks
+    up the stream where it is, as with plain samples.
+    """
 
     LEAD = 0.3          # seconds a listener may be sent ahead of real time
     BACKLOG = 50        # chunks kept for a slow listener before the oldest is dropped
     QUIET_CHUNKS = 5    # this much unbroken silence, and the rest is not sent
 
-    def __init__(self) -> None:
-        self._listeners: set[queue.Queue] = set()
+    def __init__(self, encoder=opus.Encoder) -> None:
+        self._listeners: dict[queue.Queue, str] = {}
         self._lock = threading.Lock()
+        self._new_encoder = encoder
+        self._encoder = None
+        # Pieces a slow listener lost because it could not take them in time:
+        # each is a gap in what it plays. Shows on /api/debug.
+        self.skipped = 0
         self.bytes_in = 0
         self.last_audio = 0.0
         # When the newest listener joined. A page that has gone away still
@@ -65,28 +77,37 @@ class AudioHub:
     def listeners(self) -> int:
         return len(self._listeners)
 
-    def subscribe(self) -> queue.Queue:
+    def subscribe(self, kind: str = "pcm") -> queue.Queue:
         q: queue.Queue = queue.Queue(self.BACKLOG)
         with self._lock:
-            self._listeners.add(q)
+            self._listeners[q] = kind
             self.joined = time.time()
         return q
 
     def unsubscribe(self, q: queue.Queue) -> None:
         with self._lock:
-            self._listeners.discard(q)
+            self._listeners.pop(q, None)
 
     def publish(self, chunk: bytes) -> None:
         with self._lock:
-            listeners = list(self._listeners)
-        for q in listeners:
+            listeners = list(self._listeners.items())
+        packets = b""
+        if any(kind == "opus" for _q, kind in listeners):
+            if self._encoder is None:
+                self._encoder = self._new_encoder()
+            packets = self._encoder.encode(chunk)
+        for q, kind in listeners:
+            piece = packets if kind == "opus" else chunk
+            if not piece:
+                continue
             try:
-                q.put_nowait(chunk)
+                q.put_nowait(piece)
             except queue.Full:
                 # A listener that fell behind skips ahead rather than lag forever.
+                self.skipped += 1
                 try:
                     q.get_nowait()
-                    q.put_nowait(chunk)
+                    q.put_nowait(piece)
                 except (queue.Empty, queue.Full):
                     pass
 
@@ -195,6 +216,7 @@ class LocalPlayer(threading.Thread):
     def debug(self) -> dict:
         return {
             **self.info(),
+            "skipped": self.hub.skipped,
             "device_id": self.device_id,
             "restarts": self.restarts,
             "report_age": round(time.time() - self.last_report, 1) if self.last_report else None,

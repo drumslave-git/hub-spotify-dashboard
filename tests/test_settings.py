@@ -23,6 +23,7 @@ STARTING = {
     "motion": True,
     "player_name": "Dashboard",
     "voice_takeover": True,
+    "sound_opus": True,
 }
 
 

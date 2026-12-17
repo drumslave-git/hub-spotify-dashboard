@@ -28,7 +28,8 @@ import pychromecast
 from pychromecast.controllers.dashcast import DashCastController
 
 import moon
-from player import SILENCE, LocalPlayer, wav_header
+import opus
+from player import RATE, SILENCE, LocalPlayer, wav_header
 from settings import Settings, places_found
 from spotify import LISTED_CHECK, Spotify
 from tuning import Tuning
@@ -135,6 +136,7 @@ def starting_settings(cfg: dict) -> dict:
         "motion": True,
         "player_name": cfg["spotify"]["player_name"],
         "voice_takeover": cfg["voice_takeover"],
+        "sound_opus": True,
     }
 
 
@@ -153,6 +155,7 @@ def settings_into(cfg: dict, values: dict) -> None:
     cfg["look"] = {"visualizer": values["visualizer"], "motion": values["motion"]}
     cfg["spotify"]["player_name"] = values["player_name"]
     cfg["voice_takeover"] = values["voice_takeover"]
+    cfg["sound"] = {"opus": values["sound_opus"]}
 
 
 # Settings changed on the settings page win over .env from here on.
@@ -594,8 +597,8 @@ def test_tone() -> None:
     frames = b"".join(
         struct.pack("<hh", v, v)
         for v in (
-            int(2500 * math.sin(2 * math.pi * 440 * i / 44100)) if i < 44100 // 4 else 0
-            for i in range(44100)
+            int(2500 * math.sin(2 * math.pi * 440 * i / RATE)) if i < RATE // 4 else 0
+            for i in range(RATE)
         )
     )
     position = 0
@@ -662,6 +665,7 @@ class Handler(BaseHTTPRequestHandler):
                     "hour12": CONFIG.get("hour12", False),
                     "night": CONFIG["night"],
                     "look": CONFIG["look"],
+                    "sound": CONFIG["sound"],
                     "version": page_version(),
                     "weather": weather.get(),
                 }
@@ -696,8 +700,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(spotify.library() if spotify.connected else {"recent": [], "playlists": []})
         elif path == "/api/devices":
             self._json({"devices": spotify.devices() if spotify.connected else []})
-        elif path in ("/api/audio", "/api/audio.wav"):
-            self._audio(wav=path.endswith(".wav"))
+        elif path in ("/api/audio", "/api/audio.wav", "/api/audio.opus"):
+            self._audio(path.rpartition(".")[2] if "." in path else "pcm")
         elif path == "/api/spotify/token":
             # Only for the player page in Chrome on this machine: a token is
             # the key to the account, so nobody else on the network gets one.
@@ -863,20 +867,24 @@ class Handler(BaseHTTPRequestHandler):
         or a reverse proxy."""
         return self.client_address[0] in ("127.0.0.1", "::1") and not self.headers.get("X-Forwarded-For")
 
-    def _audio(self, wav: bool) -> None:
-        """The player's sound as an endless stream of 16-bit stereo 44.1 kHz
-        samples (with a WAV header on request)."""
+    def _audio(self, kind: str) -> None:
+        """The player's sound as an endless stream: 16-bit stereo 48 kHz
+        samples ("pcm"), the same with a WAV header ("wav"), or Opus packets
+        each led by its length ("opus", see opus.py)."""
         if local.state == "off":
             self._json({"error": "this server has no built-in player"}, 404)
             return
-        feed = local.hub.subscribe()
+        if kind == "opus" and not opus.available():
+            self._json({"error": "this server cannot encode Opus"}, 404)
+            return
+        feed = local.hub.subscribe("opus" if kind == "opus" else "pcm")
         try:
             self.send_response(200)
-            self.send_header("Content-Type", "audio/wav" if wav else "application/octet-stream")
+            self.send_header("Content-Type", "audio/wav" if kind == "wav" else "application/octet-stream")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Accel-Buffering", "no")  # ask proxies not to hold it back
             self.end_headers()
-            if wav:
+            if kind == "wav":
                 self.wfile.write(wav_header())
             while True:
                 try:
@@ -884,7 +892,7 @@ class Handler(BaseHTTPRequestHandler):
                 except queue.Empty:
                     # Nothing playing: a blip of silence keeps the connection
                     # open and shows when the listener has gone.
-                    chunk = SILENCE
+                    chunk = opus.KEEPALIVE if kind == "opus" else SILENCE
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except OSError:

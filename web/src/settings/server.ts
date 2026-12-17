@@ -14,6 +14,7 @@ export interface Values {
   motion: boolean;
   player_name: string;
   voice_takeover: boolean;
+  sound_opus: boolean;
 }
 export type SettingName = keyof Values;
 

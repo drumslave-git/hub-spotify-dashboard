@@ -90,6 +90,41 @@ class AudioHubTests(unittest.TestCase):
         self.assertEqual(len(chunks), hub.BACKLOG)
         self.assertEqual(chunks[-1], bytes([hub.BACKLOG + 2]) * 4)
 
+    def test_slow_listener_losses_are_counted(self):
+        hub = mod.AudioHub()
+        hub.subscribe()
+        for i in range(hub.BACKLOG + 3):
+            hub.publish(bytes([i]) * 4)
+        self.assertEqual(hub.skipped, 3)
+
+    def test_opus_listeners_get_packets_and_others_samples(self):
+        encoded = []
+
+        class FakeEncoder:
+            def encode(self, pcm):
+                encoded.append(pcm)
+                return b"opus:" + pcm
+
+        hub = mod.AudioHub(encoder=FakeEncoder)
+        plain = hub.subscribe()
+        hub.publish(b"\1" * 4)
+        self.assertEqual(encoded, [])            # nobody wants Opus yet: nothing encoded
+        packets = hub.subscribe("opus")
+        hub.publish(b"\2" * 4)
+        self.assertEqual(drain(plain), [b"\1" * 4, b"\2" * 4])
+        self.assertEqual(drain(packets), [b"opus:" + b"\2" * 4])
+        self.assertEqual(encoded, [b"\2" * 4])   # once, however many listen
+
+    def test_opus_listener_gets_nothing_until_a_packet_is_whole(self):
+        class HoldingEncoder:
+            def encode(self, _pcm):
+                return b""
+
+        hub = mod.AudioHub(encoder=HoldingEncoder)
+        packets = hub.subscribe("opus")
+        hub.publish(b"\1" * 4)
+        self.assertTrue(packets.empty())
+
     def test_unsubscribed_listener_gets_nothing(self):
         hub = mod.AudioHub()
         q = hub.subscribe()
@@ -103,7 +138,7 @@ class AudioHubTests(unittest.TestCase):
         self.assertEqual(len(header), 44)
         self.assertEqual(header[:4] + header[8:16], b"RIFFWAVEfmt ")
         channels, rate = struct.unpack("<HI", header[22:28])
-        self.assertEqual((channels, rate), (2, 44100))
+        self.assertEqual((channels, rate), (2, mod.RATE))
 
 
 class LocalPlayerTests(unittest.TestCase):

@@ -23,6 +23,8 @@ export interface ServerState {
   hour12?: boolean;
   night?: NightHours | null;
   look?: Look;
+  /** How the music comes to this page: as Opus, or as plain samples. */
+  sound?: { opus: boolean };
   version: string;
   weather: Weather | null;
 }

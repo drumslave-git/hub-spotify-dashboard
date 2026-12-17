@@ -1,25 +1,32 @@
 // Sound on this device. The server runs the Spotify player; this page plays
-// its sound. The audio arrives as plain 16-bit stereo samples and is queued on
-// the Web Audio clock, so pausing and skipping can cut it off at once.
+// its sound. The audio arrives as Opus packets (or, where the browser cannot
+// decode them, as plain 16-bit stereo samples) and is queued on the Web Audio
+// clock, so pausing and skipping can cut it off at once. Plain samples take
+// about 1.4 Mbit/s, more than the Hub's Wi-Fi carries at times; Opus takes a
+// ninth of that.
 import { heartbeat, pageStatus } from './heartbeat';
 import { demo, isCast, loadedAt, params } from './environment';
 import { tunedNumber, tunedText } from './tuning';
 
-const RATE = 44100;
+const RATE = 48000;
 // How the sound is queued. Each can be set from the server to try another
 // value on the Hub itself (see tuning.ts).
 /** Seconds ahead of the clock that the first sound after a silence is queued. */
 const LEAD = tunedNumber('lead', 250, 50, 5000) / 1000;
 /** The most sound kept queued, in seconds; what arrives beyond it is skipped. */
 const MAX_AHEAD = Math.max(LEAD + 0.25, tunedNumber('ahead', 1500, 300, 10000) / 1000);
-/** The shortest piece of sound queued on its own, in bytes. */
-const MIN_BYTES = Math.round(RATE * tunedNumber('piece', 50, 10, 2000) / 1000) * 4;
+/** The shortest piece of sound queued on its own, in sample frames. */
+const MIN_FRAMES = Math.round(RATE * tunedNumber('piece', 50, 10, 2000) / 1000);
 /** Nothing at all from the sound stream for this long, and it is taken as dead. */
 const STALL_MS = 30000;
 
 /** How the sound fares; goes out with the heartbeat. */
 export const audio = {
   mode: 'off' as 'off' | 'webaudio' | 'element',
+  /** How the sound comes: Opus packets, or plain samples. */
+  codec: 'none' as 'none' | 'opus' | 'pcm',
+  /** Times the Opus decoder failed and was started afresh. */
+  decodeErrors: 0,
   state: 'off' as string,
   connected: false, kb: 0, played: 0,
   underruns: 0, drops: 0, reconnects: 0, stalls: 0, level: 0, rate: 0,
@@ -85,8 +92,30 @@ export function startSound() {
     heartbeat('audio:' + c.state);
     changed();
   };
+  audio.codec = codecFor(wantedCodec);
   watchClock(c);
   readStream();
+}
+
+// How the music comes: the settings page chooses (the server tells the page
+// with its state). Opus needs WebCodecs, and a server with no encoder answers
+// the Opus stream with 404; plain samples work everywhere.
+let wantedCodec: 'opus' | 'pcm' = 'opus', opusRefused = false;
+/** Drops the sound stream so that it opens again (as the codec now says). */
+let dropStream: (() => void) | null = null;
+const codecFor = (wanted: 'opus' | 'pcm') =>
+  wanted === 'opus' && typeof AudioDecoder === 'function' && !opusRefused ? 'opus' : 'pcm';
+
+/** Takes the codec chosen on the settings page; a stream already open with
+ *  the other one is opened again. */
+export function chooseCodec(wanted: 'opus' | 'pcm') {
+  wantedCodec = wanted;
+  if (audio.mode !== 'webaudio') return;   // not started, or the <audio> fallback
+  const codec = codecFor(wanted);
+  if (codec === audio.codec) return;
+  audio.codec = codec;
+  heartbeat('audio:codec:' + codec);
+  dropStream?.();
 }
 
 function latencyAsked(): AudioContextLatencyCategory | number {
@@ -172,9 +201,14 @@ function readStream() {
     audio.connected = false;
     audio.reconnects++;
     stash = new Uint8Array(0);
+    closeDecoder();
     setTimeout(readStream, 2000);
   }
-  fetch('/api/audio', { cache: 'no-store', signal: stop.signal }).then((r) => {
+  dropStream = again;
+  const codec = audio.codec;
+  fetch(codec === 'opus' ? '/api/audio.opus' : '/api/audio', { cache: 'no-store', signal: stop.signal }).then((r) => {
+    // A server without an Opus encoder: plain samples from now on.
+    if (r.status === 404 && codec === 'opus') { opusRefused = true; audio.codec = 'pcm'; }
     // An unread reply would hold a file open in the browser.
     if (!r.ok || !r.body) { r.body?.cancel().catch(() => {}); again(); return; }
     audio.connected = true;
@@ -184,7 +218,7 @@ function readStream() {
       reader.read().then((res) => {
         if (res.done) { again(); return; }
         heard = performance.now();
-        takeBytes(res.value);
+        if (codec === 'opus') takePackets(res.value); else takeSamples(res.value);
         next();
       }, again);
     };
@@ -192,21 +226,92 @@ function readStream() {
   }, again);
 }
 
-function takeBytes(bytes: Uint8Array) {
+/** Adds what arrived to what is left over from before. */
+function stashBytes(bytes: Uint8Array) {
   audio.kb += bytes.length / 1024;
   const joined = new Uint8Array(stash.length + bytes.length);
   joined.set(stash, 0);
   joined.set(bytes, stash.length);
   stash = joined;
-  if (stash.length < MIN_BYTES) return;
-  const usable = stash.length - stash.length % 4;   // whole stereo frames only
-  queueSamples(stash.subarray(0, usable));
-  stash = stash.slice(usable);
 }
 
-function queueSamples(bytes: Uint8Array) {
+// Plain samples: 16-bit little-endian, left and right in turn.
+function takeSamples(bytes: Uint8Array) {
+  stashBytes(bytes);
+  if (stash.length < MIN_FRAMES * 4) return;
+  const usable = stash.length - stash.length % 4;   // whole stereo frames only
+  const view = new DataView(stash.buffer, stash.byteOffset, usable);
+  const frames = usable / 4;
+  const left = new Float32Array(frames), right = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    left[i] = view.getInt16(i * 4, true) / 32768;
+    right[i] = view.getInt16(i * 4 + 2, true) / 32768;
+  }
+  stash = stash.slice(usable);
+  queueSamples(left, right);
+}
+
+// Opus: each packet comes as a 2-byte big-endian length and the packet; a
+// length of 0 is the server saying it is still there while nothing plays.
+let decoder: AudioDecoder | null = null, packetTime = 0;
+let decoded: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>][] = [], decodedFrames = 0;
+
+function takePackets(bytes: Uint8Array) {
+  stashBytes(bytes);
+  let at = 0;
+  while (stash.length - at >= 2) {
+    const size = (stash[at] << 8) | stash[at + 1];
+    if (stash.length - at - 2 < size) break;   // the rest of it is still on its way
+    if (size) decodePacket(stash.slice(at + 2, at + 2 + size));
+    at += 2 + size;
+  }
+  stash = stash.slice(at);
+}
+
+function decodePacket(packet: Uint8Array) {
+  if (!decoder) {
+    const d = new AudioDecoder({
+      output: takeDecoded,
+      error: () => { audio.decodeErrors++; if (decoder === d) decoder = null; },
+    });
+    d.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 2 });
+    decoder = d;
+  }
+  // Every packet holds 20 ms; the time stamp only has to keep them in order.
+  decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packetTime, data: packet }));
+  packetTime += 20000;
+}
+
+function takeDecoded(data: AudioData) {
+  const frames = data.numberOfFrames;
+  const plane = (index: number) => {
+    const out = new Float32Array(frames);
+    data.copyTo(out, { planeIndex: Math.min(index, data.numberOfChannels - 1), format: 'f32-planar' });
+    return out;
+  };
+  decoded.push([plane(0), plane(1)]);
+  decodedFrames += frames;
+  data.close();
+  if (decodedFrames < MIN_FRAMES) return;
+  // Queued as one piece: fewer, longer pieces are easier on the device.
+  const left = new Float32Array(decodedFrames), right = new Float32Array(decodedFrames);
+  let at = 0;
+  for (const [l, r] of decoded) { left.set(l, at); right.set(r, at); at += l.length; }
+  decoded = [];
+  decodedFrames = 0;
+  queueSamples(left, right);
+}
+
+function closeDecoder() {
+  if (decoder && decoder.state !== 'closed') decoder.close();
+  decoder = null;
+  decoded = [];
+  decodedFrames = 0;
+}
+
+function queueSamples(left: Float32Array<ArrayBuffer>, right: Float32Array<ArrayBuffer>) {
   const c = ctx!;
-  const frames = bytes.length / 4, quiet = performance.now() - lastChunk;
+  const frames = left.length, quiet = performance.now() - lastChunk;
   lastChunk = performance.now();
   // Not allowed to play yet, or just told to stop: drop it and stay current.
   if (c.state !== 'running' || performance.now() < muteUntil) { baseAt = 0; return; }
@@ -225,14 +330,12 @@ function queueSamples(bytes: Uint8Array) {
   }
   if (at - now > MAX_AHEAD) { audio.drops++; return; }   // clocks drifted: skip ahead
 
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   const buffer = c.createBuffer(2, frames, RATE);
-  const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+  buffer.copyToChannel(left, 0);
+  buffer.copyToChannel(right, 1);
   let peak = 0;
   for (let i = 0; i < frames; i++) {
-    const a = view.getInt16(i * 4, true) / 32768;
-    left[i] = a;
-    right[i] = view.getInt16(i * 4 + 2, true) / 32768;
+    const a = left[i];
     if (a > peak) peak = a; else if (-a > peak) peak = -a;
   }
   audio.level = Math.round(peak * 100) / 100;

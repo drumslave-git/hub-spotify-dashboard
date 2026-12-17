@@ -48,8 +48,9 @@ phone or PC. It is not shown on the Hub. There you can change:
 - the clock (12 or 24 hours, timezone) and the hours of the dim night clock;
 - the weather's place, found by the town's name;
 - what moves: the music's spectrum and glow, the sky and the weather icon;
-- the dashboard's name in Spotify, and whether it takes over music started
-  by voice; the Spotify sign-in is there too.
+- the dashboard's name in Spotify, whether it takes over music started
+  by voice, and whether the music goes to the Hub compressed; the Spotify
+  sign-in is there too.
 
 Below that it shows how the Hub, its sound and the player are doing, with
 buttons to cast the dashboard again and to restart the player.
@@ -68,7 +69,10 @@ while the dashboard stays on screen, the dashboard itself has to make the
 sound. The Hub's browser cannot run Spotify's web player, so that player runs
 in Chrome inside the container instead. It appears in Spotify as a device
 (named by `SPOTIFY_PLAYER_NAME`, default "Dashboard"), and its sound is
-streamed to the page, which plays it through the Hub's speaker.
+streamed to the page, which plays it through the Hub's speaker. The stream is
+Opus at 160 kbit/s: plain samples take 1.4 Mbit/s, more than the Hub's Wi-Fi
+carries at times. "Compressed sound" on the settings page switches between
+the two, for comparing.
 
 - The play button resumes your last Spotify session on that device.
 - The list button offers Liked Songs (your 300 most recently liked tracks:
@@ -97,8 +101,8 @@ reverse-proxy entry `https://hub.example.com` -> `http://<server>:8765`.
 Spotify's sign-in only returns to an `https://` address, the Hub must be able
 to resolve the name (it may use Google's DNS, not yours) and it only trusts
 public certificate authorities. Then set `PUBLIC_URL=https://hub.example.com/`.
-The proxy must pass long-lived responses through (`/api/audio` is an endless
-stream).
+The proxy must pass long-lived responses through (`/api/audio.opus` and
+`/api/audio` are endless streams).
 
 ## Spotify setup (once)
 
@@ -223,7 +227,9 @@ Only one instance may point at a Hub; two would keep re-casting over each other.
   Paused there, Spotify is asked as usual, since the player goes on calling
   its last song paused after the music has moved to another device.
   Under `local` it shows the built-in player (`ready` when Chrome is signed
-  in to Spotify, and how many pages are listening to its sound). That player
+  in to Spotify, how many pages are listening to its sound, and `skipped`:
+  pieces of sound a listener lost because it could not take them in time,
+  each a gap in what it plays). That player
   can lose its connection to Spotify without noticing, and Spotify then drops
   it from its devices: the server checks Spotify's list every 10 minutes while
   nothing plays there, and whenever play is pressed, and has the player sign
@@ -246,7 +252,9 @@ Only one instance may point at a Hub; two would keep re-casting over each other.
   `ahead` is how much sound (ms) was still queued when the latest piece
   arrived, `aheadLowest` the least of that since the heartbeat before, and
   `underruns` counts the times the queue ran dry: these go bad when the sound
-  reaches the Hub late (the network, or the server). `drops` counts sound
+  reaches the Hub late (the network, or the server). `kb` is what has arrived;
+  `codec` says whether that is Opus or plain samples, and `decodeErrors`
+  counts the times the Opus decoder failed and was started afresh. `drops` counts sound
   skipped because more than a second and a half was waiting. If all of that
   is steady and it still stutters, the Hub is not keeping up with playing
   what it has: `clock` compares its sound clock with its wall clock (`behind`
