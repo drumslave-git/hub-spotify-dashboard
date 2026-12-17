@@ -2,6 +2,7 @@
 // runs on, posted to the server every 15 seconds and on every notable event.
 // The server re-casts the page when the beats stop; /api/debug shows the last.
 import { soundReport } from './audio';
+import { decoders, probeDecoders } from './decoders';
 import { loadedAt } from './environment';
 import { loadReport, startLoadWatch } from './load';
 import { tuning, tuningFault } from './tuning';
@@ -95,6 +96,7 @@ export function heartbeat(event?: string) {
     visualizer: pageStatus.visualizer,
     sent,
     timers: pageStatus.timers,
+    decoders,
     mem: memory(),
     ua: navigator.userAgent,
   };
@@ -128,5 +130,6 @@ export function startHeartbeat() {
   window.addEventListener('error', (e) => heartbeat('js-error: ' + e.message));
   startLoadWatch();
   heartbeat('loaded');
+  probeDecoders().then(() => heartbeat('decoders'), (e) => heartbeat('decoders-failed: ' + String(e?.message || e)));
   setInterval(() => heartbeat(), 15 * 1000);
 }
